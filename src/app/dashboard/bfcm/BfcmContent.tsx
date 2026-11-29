@@ -26,7 +26,8 @@ interface Perf {
   priorYearEarlyAccess: ({ window: { from: string; to: string } } & Store) | null;
   store: Store | null; priorYear: Store | null;
   excludedChannels?: Array<{ key: string; label: string; revenue: number; orders: number }>;
-  priorYearToDate?: ({ earlyAccess: { from: string; to: string } | null; publicWindow: { from: string; to: string } | null; publicDays: number } & Store) | null;
+  priorYearToDate?: ({ earlyAccess: { from: string; to: string } | null; earlyAccessDays?: number; publicWindow: { from: string; to: string } | null; publicDays: number } & Store) | null;
+  priorYearSameDates?: ({ window: { from: string; to: string } } & Store) | null;
   daily: Array<{ date: string; revenue: number; totalSales?: number; netSales?: number; orders: number; adSpend: number; mer?: number }>;
   dailySource?: 'shopify' | 'orders_api' | 'synced';
   merBasis?: 'net' | 'gross_less_discounts';
@@ -357,9 +358,12 @@ export default function BfcmContent() {
               </div>
               {perf.priorYearToDate && (
                 <p className="text-[11px] text-gray-500 mb-1"><b>&quot;vs last year&quot;</b> compares the same point of last year&apos;s sale: {[
-                  perf.priorYearToDate.earlyAccess ? `early access ${dayLabel(perf.priorYearToDate.earlyAccess.from)} → ${dayLabel(perf.priorYearToDate.earlyAccess.to)}` : '',
+                  perf.priorYearToDate.earlyAccess ? `early access day${(perf.priorYearToDate.earlyAccessDays || 1) > 1 ? `s 1–${perf.priorYearToDate.earlyAccessDays}` : ' 1'} (${dayLabel(perf.priorYearToDate.earlyAccess.from)}${perf.priorYearToDate.earlyAccess.to !== perf.priorYearToDate.earlyAccess.from ? ` → ${dayLabel(perf.priorYearToDate.earlyAccess.to)}` : ''})` : '',
                   perf.priorYearToDate.publicWindow ? `public sale day${perf.priorYearToDate.publicDays > 1 ? `s 1–${perf.priorYearToDate.publicDays}` : ' 1'} (${dayLabel(perf.priorYearToDate.publicWindow.from)}${perf.priorYearToDate.publicWindow.to !== perf.priorYearToDate.publicWindow.from ? ` → ${dayLabel(perf.priorYearToDate.publicWindow.to)}` : ''})` : '',
                 ].filter(Boolean).join(' + ')}: revenue {$(perf.priorYearToDate.revenue)} · orders {n(perf.priorYearToDate.orders)} · ad spend (public sale days) {$(perf.priorYearToDate.spend)} · MER {perf.priorYearToDate.mer.toFixed(2)}x</p>
+              )}
+              {perf.priorYearSameDates && st && (
+                <p className="text-[11px] text-gray-500 mb-1"><b>Same calendar dates last year</b> ({perf.priorYearSameDates.window.from} → {perf.priorYearSameDates.window.to}): revenue {$(perf.priorYearSameDates.revenue)} · orders {n(perf.priorYearSameDates.orders)} · ad spend {$(perf.priorYearSameDates.spend)} · MER {perf.priorYearSameDates.mer.toFixed(2)}x<Delta cur={st.revenue} prev={perf.priorYearSameDates.revenue} /></p>
               )}
               {pyFull && (
                 <p className="text-[11px] text-gray-400 mb-1">Last year&apos;s full public sale ({perf.priorYearWindow.from} → {perf.priorYearWindow.to}): revenue {$(pyFull.revenue)} · orders {n(pyFull.orders)} · ad spend {$(pyFull.spend)} · MER {pyFull.mer.toFixed(2)}x · new customers {n(pyFull.newCustomers)}</p>

@@ -54,11 +54,21 @@ export async function GET(req: NextRequest) {
   const publicDays = !previewLastYear && to >= plan.window.from ? dayCount(plan.window.from, to) : 0;
   const pyToDateTo = publicDays > 0 ? (addDays(ly.from, publicDays - 1) < ly.to ? addDays(ly.from, publicDays - 1) : ly.to) : null;
   const eaInBaseline = !previewLastYear && !!ea && thisFrom < plan.window.from;
-  const [ov, pyOv, eaOv, pyToDateOv, ads, creatives, products, retention] = await Promise.all([
+  // Early access is matched day for day as well: this year's early-access
+  // days elapsed against days 1..N of last year's early access. Last year's
+  // gated VIP week ran seven days; counting all of it against a two-day
+  // early access this year made the baseline unbeatable.
+  const eaDays = eaInBaseline ? dayCount(thisFrom, to < addDays(plan.window.from, -1) ? to : addDays(plan.window.from, -1)) : 0;
+  const pyEaTo = ea && eaDays > 0 ? (addDays(ea.from, eaDays - 1) < ea.to ? addDays(ea.from, eaDays - 1) : ea.to) : null;
+  // Also the plain calendar view: the same dates last year, sale or not.
+  const sameFrom = shiftMonths(from, 12), sameTo = shiftMonths(to, 12);
+  const [ov, pyOv, eaOv, pyToDateOv, eaToDateOv, sameDatesOv, ads, creatives, products, retention] = await Promise.all([
     overviewFor(from, to),
     overviewFor(pyFrom, pyTo),
     ea ? overviewFor(ea.from, ea.to) : Promise.resolve(null),
     pyToDateTo && pyToDateTo !== pyTo ? overviewFor(pyFrom, pyToDateTo) : Promise.resolve(null),
+    ea && pyEaTo && pyEaTo !== ea.to ? overviewFor(ea.from, pyEaTo) : Promise.resolve(null),
+    previewLastYear ? Promise.resolve(null) : overviewFor(sameFrom, sameTo),
     isBigQueryConfigured() ? getAdsOverview(from, to).catch(() => null) : Promise.resolve(null),
     get(`/api/windsor/creatives?${q}`).catch(() => null),
     get(`/api/windsor/products?${q}`).catch(() => null),
@@ -116,8 +126,10 @@ export async function GET(req: NextRequest) {
     };
   };
   const eaStore = eaOv ? store(eaOv.metrics) : null;
+  const eaToDate = eaInBaseline && ea && pyEaTo ? (pyEaTo === ea.to ? eaStore : (eaToDateOv ? store(eaToDateOv.metrics) : null)) : null;
   const pyPublicToDate = pyToDateTo ? (pyToDateTo === pyTo ? store(pm) : (pyToDateOv ? store(pyToDateOv.metrics) : null)) : null;
-  const priorYearToDate = previewLastYear ? null : combine([eaInBaseline ? eaStore : null, pyPublicToDate]);
+  const priorYearToDate = previewLastYear ? null : combine([eaToDate, pyPublicToDate]);
+  const priorYearSameDates = sameDatesOv ? store(sameDatesOv.metrics) : null;
   // Ad spend for BFCM counts from the public sale start (Black Friday), per
   // Angie: the Ad spend and MER cards use spend (and, for MER, revenue) from
   // that day on, and so does last year's baseline (public sale days only).
@@ -142,10 +154,13 @@ export async function GET(req: NextRequest) {
     priorYearEarlyAccess: ea && eaStore ? { window: ea, ...eaStore } : null,
     // The "vs last year" baseline: same point of last year's sale.
     priorYearToDate: priorYearToDate ? {
-      earlyAccess: eaInBaseline ? ea : null,
+      earlyAccess: eaInBaseline && ea && pyEaTo ? { from: ea.from, to: pyEaTo } : null,
+      earlyAccessDays: eaDays,
       publicWindow: pyToDateTo ? { from: pyFrom, to: pyToDateTo } : null,
       publicDays, ...priorYearToDate,
     } : null,
+    // The same calendar dates last year, whatever was or wasn't on sale then.
+    priorYearSameDates: priorYearSameDates ? { window: { from: sameFrom, to: sameTo }, ...priorYearSameDates } : null,
     // Each day: revenue = gross − discounts; MER on the client's MER basis.
     daily: days.daily.map(d => {
       const revenue = d.grossLessDiscounts || 0;
