@@ -5,7 +5,7 @@ import { getAdsOverview } from '@/src/lib/bqAds';
 import { isBigQueryConfigured } from '@/src/lib/bigquery';
 import { makeFetcher } from '@/src/lib/analystTools';
 import { shiftMonths } from '@/src/lib/timeframes';
-import { merBasis } from '@/src/lib/client';
+import { merBasis, getClient } from '@/src/lib/client';
 import { fetchExcludedChannelSales } from '@/src/lib/channel';
 
 export const dynamic = 'force-dynamic';
@@ -62,13 +62,21 @@ export async function GET(req: NextRequest) {
   const pyEaTo = ea && eaDays > 0 ? (addDays(ea.from, eaDays - 1) < ea.to ? addDays(ea.from, eaDays - 1) : ea.to) : null;
   // Also the plain calendar view: the same dates last year, sale or not.
   const sameFrom = shiftMonths(from, 12), sameTo = shiftMonths(to, 12);
-  const [ov, pyOv, eaOv, pyToDateOv, eaToDateOv, sameDatesOv, ads, creatives, products, retention] = await Promise.all([
+  // Last year's early access was gated behind email and SMS for some clients
+  // (Kailee P): its baseline is then Klaviyo campaign revenue for those days,
+  // not everything the store sold while the VIP window was open.
+  const eaCampaignOnly = !!ea && getClient().bfcm?.lastYear?.earlyAccess?.basis === 'campaigns';
+  type Ret = { overview?: { email?: { revenue?: number }; sms?: { revenue?: number } } } | null;
+  const campaignRevenue = (r: Ret) => (r?.overview ? num(r.overview.email?.revenue) + num(r.overview.sms?.revenue) : null);
+  const [ov, pyOv, eaOv, pyToDateOv, eaToDateOv, sameDatesOv, eaRet, eaToDateRet, ads, creatives, products, retention] = await Promise.all([
     overviewFor(from, to),
     overviewFor(pyFrom, pyTo),
     ea ? overviewFor(ea.from, ea.to) : Promise.resolve(null),
     pyToDateTo && pyToDateTo !== pyTo ? overviewFor(pyFrom, pyToDateTo) : Promise.resolve(null),
     ea && pyEaTo && pyEaTo !== ea.to ? overviewFor(ea.from, pyEaTo) : Promise.resolve(null),
     previewLastYear ? Promise.resolve(null) : overviewFor(sameFrom, sameTo),
+    eaCampaignOnly && ea ? (get(`/api/retention?tf=custom&date_from=${ea.from}&date_to=${ea.to}`).catch(() => null) as Promise<Ret>) : Promise.resolve(null as Ret),
+    eaCampaignOnly && ea && pyEaTo && pyEaTo !== ea.to ? (get(`/api/retention?tf=custom&date_from=${ea.from}&date_to=${pyEaTo}`).catch(() => null) as Promise<Ret>) : Promise.resolve(null as Ret),
     isBigQueryConfigured() ? getAdsOverview(from, to).catch(() => null) : Promise.resolve(null),
     get(`/api/windsor/creatives?${q}`).catch(() => null),
     get(`/api/windsor/products?${q}`).catch(() => null),
@@ -125,8 +133,28 @@ export async function GET(req: NextRequest) {
       cvr: sessions > 0 ? Math.round((orders / sessions) * 1000) / 10 : 0,
     };
   };
-  const eaStore = eaOv ? store(eaOv.metrics) : null;
-  const eaToDate = eaInBaseline && ea && pyEaTo ? (pyEaTo === ea.to ? eaStore : (eaToDateOv ? store(eaToDateOv.metrics) : null)) : null;
+  // Campaign-only early access: revenue is what the email and SMS campaigns
+  // were credited with; orders, customers and sessions are scaled to the
+  // campaigns' share of the store's sales so AOV and the combined totals
+  // stay coherent. Falls back to store sales when Klaviyo doesn't answer.
+  const toCampaigns = (s: Store | null, ret: Ret): Store | null => {
+    const rev = campaignRevenue(ret);
+    if (!s || rev == null) return s;
+    const share = s.revenue > 0 ? Math.min(1, rev / s.revenue) : 0;
+    const scaled = (v: number) => Math.round(v * share);
+    const orders = scaled(s.orders);
+    return {
+      ...s, revenue: Math.round(rev), totalSales: Math.round(s.totalSales * share), netSales: Math.round(s.netSales * share),
+      orders, newCustomers: scaled(s.newCustomers), returningCustomers: scaled(s.returningCustomers), sessions: s.sessions,
+      aov: orders > 0 ? Math.round((rev / orders) * 100) / 100 : s.aov,
+      mer: s.spend > 0 ? Math.round((rev / s.spend) * 100) / 100 : 0,
+    };
+  };
+  const eaStoreRaw = eaOv ? store(eaOv.metrics) : null;
+  const eaStore = eaCampaignOnly ? toCampaigns(eaStoreRaw, eaRet) : eaStoreRaw;
+  const eaBasis: 'store' | 'campaigns' = eaCampaignOnly && campaignRevenue(eaRet) != null ? 'campaigns' : 'store';
+  const eaToDateRaw = eaInBaseline && ea && pyEaTo ? (pyEaTo === ea.to ? eaStoreRaw : (eaToDateOv ? store(eaToDateOv.metrics) : null)) : null;
+  const eaToDate = eaInBaseline && ea && pyEaTo ? (pyEaTo === ea.to ? eaStore : (eaCampaignOnly ? toCampaigns(eaToDateRaw, eaToDateRet) : eaToDateRaw)) : null;
   const pyPublicToDate = pyToDateTo ? (pyToDateTo === pyTo ? store(pm) : (pyToDateOv ? store(pyToDateOv.metrics) : null)) : null;
   const priorYearToDate = previewLastYear ? null : combine([eaToDate, pyPublicToDate]);
   const priorYearSameDates = sameDatesOv ? store(sameDatesOv.metrics) : null;
@@ -151,11 +179,11 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     year, phase, previewLastYear, window: { from, to }, priorYearWindow: { from: pyFrom, to: pyTo, source: ly.source }, detectedLastYear: detected,
     store: thisStore, priorYear: store(pm), excludedChannels,
-    priorYearEarlyAccess: ea && eaStore ? { window: ea, ...eaStore } : null,
+    priorYearEarlyAccess: ea && eaStore ? { window: ea, basis: eaBasis, storeRevenue: eaStoreRaw ? Math.round(eaStoreRaw.revenue) : null, ...eaStore } : null,
     // The "vs last year" baseline: same point of last year's sale.
     priorYearToDate: priorYearToDate ? {
       earlyAccess: eaInBaseline && ea && pyEaTo ? { from: ea.from, to: pyEaTo } : null,
-      earlyAccessDays: eaDays,
+      earlyAccessDays: eaDays, earlyAccessBasis: eaBasis,
       publicWindow: pyToDateTo ? { from: pyFrom, to: pyToDateTo } : null,
       publicDays, ...priorYearToDate,
     } : null,

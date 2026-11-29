@@ -23,10 +23,10 @@ interface Perf {
   year: number; phase: 'before' | 'early_access' | 'live' | 'after'; previewLastYear: boolean;
   window: { from: string; to: string }; priorYearWindow: { from: string; to: string; source: 'manual' | 'detected' | 'default' };
   detectedLastYear: { from: string; to: string; lift: number; baseline: number } | null;
-  priorYearEarlyAccess: ({ window: { from: string; to: string } } & Store) | null;
+  priorYearEarlyAccess: ({ window: { from: string; to: string }; basis?: 'store' | 'campaigns'; storeRevenue?: number | null } & Store) | null;
   store: Store | null; priorYear: Store | null;
   excludedChannels?: Array<{ key: string; label: string; revenue: number; orders: number }>;
-  priorYearToDate?: ({ earlyAccess: { from: string; to: string } | null; earlyAccessDays?: number; publicWindow: { from: string; to: string } | null; publicDays: number } & Store) | null;
+  priorYearToDate?: ({ earlyAccess: { from: string; to: string } | null; earlyAccessDays?: number; earlyAccessBasis?: 'store' | 'campaigns'; publicWindow: { from: string; to: string } | null; publicDays: number } & Store) | null;
   priorYearSameDates?: ({ window: { from: string; to: string } } & Store) | null;
   daily: Array<{ date: string; revenue: number; totalSales?: number; netSales?: number; orders: number; adSpend: number; mer?: number }>;
   dailySource?: 'shopify' | 'orders_api' | 'synced';
@@ -358,7 +358,7 @@ export default function BfcmContent() {
               </div>
               {perf.priorYearToDate && (
                 <p className="text-[11px] text-gray-500 mb-1"><b>&quot;vs last year&quot;</b> compares the same point of last year&apos;s sale: {[
-                  perf.priorYearToDate.earlyAccess ? `early access day${(perf.priorYearToDate.earlyAccessDays || 1) > 1 ? `s 1–${perf.priorYearToDate.earlyAccessDays}` : ' 1'} (${dayLabel(perf.priorYearToDate.earlyAccess.from)}${perf.priorYearToDate.earlyAccess.to !== perf.priorYearToDate.earlyAccess.from ? ` → ${dayLabel(perf.priorYearToDate.earlyAccess.to)}` : ''})` : '',
+                  perf.priorYearToDate.earlyAccess ? `early access day${(perf.priorYearToDate.earlyAccessDays || 1) > 1 ? `s 1–${perf.priorYearToDate.earlyAccessDays}` : ' 1'} (${dayLabel(perf.priorYearToDate.earlyAccess.from)}${perf.priorYearToDate.earlyAccess.to !== perf.priorYearToDate.earlyAccess.from ? ` → ${dayLabel(perf.priorYearToDate.earlyAccess.to)}` : ''}${perf.priorYearToDate.earlyAccessBasis === 'campaigns' ? ', email + SMS campaign revenue only' : ''})` : '',
                   perf.priorYearToDate.publicWindow ? `public sale day${perf.priorYearToDate.publicDays > 1 ? `s 1–${perf.priorYearToDate.publicDays}` : ' 1'} (${dayLabel(perf.priorYearToDate.publicWindow.from)}${perf.priorYearToDate.publicWindow.to !== perf.priorYearToDate.publicWindow.from ? ` → ${dayLabel(perf.priorYearToDate.publicWindow.to)}` : ''})` : '',
                 ].filter(Boolean).join(' + ')}: revenue {$(perf.priorYearToDate.revenue)} · orders {n(perf.priorYearToDate.orders)} · ad spend (public sale days) {$(perf.priorYearToDate.spend)} · MER {perf.priorYearToDate.mer.toFixed(2)}x</p>
               )}
@@ -369,7 +369,7 @@ export default function BfcmContent() {
                 <p className="text-[11px] text-gray-400 mb-1">Last year&apos;s full public sale ({perf.priorYearWindow.from} → {perf.priorYearWindow.to}): revenue {$(pyFull.revenue)} · orders {n(pyFull.orders)} · ad spend {$(pyFull.spend)} · MER {pyFull.mer.toFixed(2)}x · new customers {n(pyFull.newCustomers)}</p>
               )}
               {perf.priorYearEarlyAccess && (
-                <p className="text-[11px] text-gray-400 mb-4">Last year&apos;s VIP early access ({perf.priorYearEarlyAccess.window.from} → {perf.priorYearEarlyAccess.window.to}, gated): revenue {$(perf.priorYearEarlyAccess.revenue)} · orders {n(perf.priorYearEarlyAccess.orders)} · ad spend {$(perf.priorYearEarlyAccess.spend)} · MER {perf.priorYearEarlyAccess.mer.toFixed(2)}x</p>
+                <p className="text-[11px] text-gray-400 mb-4">Last year&apos;s VIP early access ({perf.priorYearEarlyAccess.window.from} → {perf.priorYearEarlyAccess.window.to}, gated): {perf.priorYearEarlyAccess.basis === 'campaigns' ? <>email + SMS campaign revenue {$(perf.priorYearEarlyAccess.revenue)}{perf.priorYearEarlyAccess.storeRevenue ? ` of ${$(perf.priorYearEarlyAccess.storeRevenue)} the store sold that week` : ''} · about {n(perf.priorYearEarlyAccess.orders)} orders</> : <>revenue {$(perf.priorYearEarlyAccess.revenue)} · orders {n(perf.priorYearEarlyAccess.orders)}</>} · ad spend {$(perf.priorYearEarlyAccess.spend)} · MER {perf.priorYearEarlyAccess.mer.toFixed(2)}x</p>
               )}
               {pyFull && !perf.priorYearEarlyAccess && <div className="mb-3" />}
 
