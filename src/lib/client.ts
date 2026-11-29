@@ -332,7 +332,12 @@ export interface ClientProfile {
   /** BFCM tab seeds: collection pages the sale drives traffic to (shown until an admin edits the plan's links). */
   bfcm?: {
     collections: Array<{ label: string; url: string }>;
-    lastYear?: { from: string; to: string; earlyAccess?: { from: string; to: string } };
+    /**
+     * Last year's sale dates. earlyAccess.basis 'campaigns' means the early
+     * access was gated behind email/SMS, so its baseline is Klaviyo campaign
+     * revenue (email + SMS) for those days, not everything the store sold.
+     */
+    lastYear?: { from: string; to: string; earlyAccess?: { from: string; to: string; basis?: 'store' | 'campaigns' } };
     /** Sale details seeded onto the BFCM tab (see BfcmOffer in lib/bfcm); admins edit them on the tab from then on. */
     saleDetails?: Array<{ id: string; phase: string; dates: string; timing?: string; deal: string; products?: string; code?: string; stackable?: string; notes?: string }>;
     /** Bump when the seeded rows change: seeded rows (by id) are refreshed on the saved plan, admin-added rows are kept. */
@@ -583,7 +588,9 @@ const KAILEEP: ClientProfile = {
       { label: 'Kids shoes', url: 'https://www.kaileep.com/collections/kids-shoes-2026-black-friday-cyber-monday-deals' },
     ],
     // BFCM 2025 (per Angie): gated VIP early access Nov 9–15, public sale Nov 27–30.
-    lastYear: { from: '2025-11-27', to: '2025-11-30', earlyAccess: { from: '2025-11-09', to: '2025-11-15' } },
+    // The early access reached customers only through email and SMS, so its
+    // baseline is Klaviyo campaign revenue for those days, not all store sales.
+    lastYear: { from: '2025-11-27', to: '2025-11-30', earlyAccess: { from: '2025-11-09', to: '2025-11-15', basis: 'campaigns' } },
     // BFCM 2026 sale details for the team (Karina's email brief, Nov 18),
     // from the discounts scheduled in Shopify (Angie's screenshot, Nov 19).
     // Dates follow the plan (early access Nov 25–26, sale Nov 27–30); each
