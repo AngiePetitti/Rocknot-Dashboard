@@ -495,6 +495,10 @@ export default function OverviewContent() {
   // honest pace comparison. Comparing a projected month against last month's
   // FULL total hides being ahead day-for-day when last month finished strong.
   const [sameDaysSnap, setSameDaysSnap] = useState<{ revenue: number; adSpend: number } | null>(null);
+  // Today's live totals, so the projection never pretends today is an average
+  // day once the live number has already beaten the average (Cyber Monday
+  // read $994K projected while the month had in fact crossed $1M).
+  const [todaySnap, setTodaySnap] = useState<{ revenue: number; adSpend: number } | null>(null);
 
   // The forecast loads after the headline numbers: its three requests used to
   // start at the same moment and compete with them for Shopify's rate limit.
@@ -530,6 +534,14 @@ export default function OverviewContent() {
       );
     }
     cachedJson<{ source?: string; metrics?: Record<string, number | undefined> }>(
+      '/api/windsor?tf=today&lite=1',
+      d => {
+        if (isLiveOverviewSource(d.source) && d.metrics) {
+          setTodaySnap({ revenue: (d.metrics.merNetSales ?? d.metrics.totalRevenue) || 0, adSpend: d.metrics.totalAdSpend || 0 });
+        }
+      }
+    );
+    cachedJson<{ source?: string; metrics?: Record<string, number | undefined> }>(
       '/api/windsor?tf=last_month&lite=1',
       d => {
         if (isLiveOverviewSource(d.source) && d.metrics) setLastMonthSnap(snapOf(d.metrics));
@@ -547,8 +559,14 @@ export default function OverviewContent() {
     const daysInMonth = new Date(y, m, 0).getDate();
     const revPace = mtdSnap.revenue / daysElapsed;
     const spendPace = mtdSnap.adSpend / daysElapsed;
-    const revF = revPace * daysInMonth;
-    const spendF = spendPace * daysInMonth;
+    // Remaining days project at the month's pace, except today, which uses
+    // its LIVE total whenever that already beats the average day (a sale day
+    // mid-flight would otherwise drag the projection below money already in).
+    const remainingAfterToday = daysInMonth - daysElapsed - 1;
+    const todayRev = Math.max(todaySnap?.revenue ?? 0, revPace);
+    const todaySpend = Math.max(todaySnap?.adSpend ?? 0, spendPace);
+    const revF = mtdSnap.revenue + todayRev + revPace * Math.max(0, remainingAfterToday);
+    const spendF = mtdSnap.adSpend + todaySpend + spendPace * Math.max(0, remainingAfterToday);
     // Per-platform projection on the same pace rule.
     const platforms = PLATFORM_KEYS
       .map(p => ({ key: p.key, label: p.label, mtd: mtdSnap.byPlatform?.[p.key] ?? 0 }))
@@ -565,7 +583,7 @@ export default function OverviewContent() {
       merF: spendF > 0 ? revF / spendF : 0,
       monthName: new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long' }),
     };
-  }, [mtdSnap]);
+  }, [mtdSnap, todaySnap]);
 
   const callouts = useMemo(() => buildCallouts({
     metrics,
@@ -1231,7 +1249,7 @@ export default function OverviewContent() {
             <div>
               <h2 className="text-sm font-bold text-gray-700">{forecast.monthName} Forecast</h2>
               <p className="text-xs text-gray-400">
-                Projected month-end at your current pace — {formatCurrency(forecast.revPace)}/day through {forecast.daysElapsed} of {forecast.daysInMonth} days (today excluded)
+                Projected month-end — {formatCurrency(forecast.revPace)}/day through {forecast.daysElapsed} of {forecast.daysInMonth} days, plus today&apos;s live total as it grows
                 {forecast.daysElapsed < 4 && <span className="text-amber-600 font-semibold"> · early in the month, low confidence</span>}
               </p>
             </div>
