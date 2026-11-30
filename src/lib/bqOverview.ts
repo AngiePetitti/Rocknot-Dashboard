@@ -289,9 +289,33 @@ export async function fetchShopifyCustomerSplit(from: string, to: string): Promi
 // the Orders API shows, the report copy is stale or throttled — rebuild the
 // headline numbers from the orders themselves (net = subtotal after
 // discounts, before shipping/tax; same-day refunds are the only drift).
+// Shopify's order search reads a bare `created_at:YYYY-MM-DD` in UTC, which
+// shifts the "day" by the store's whole UTC offset (on Cyber Monday the
+// today reading ran $38K short of the admin). Query explicit bounds in the
+// shop's own timezone instead.
+let shopTzCache: string | null = null;
+async function shopUtcOffset(dateStr: string): Promise<string> {
+  const { adminGraphql } = await import('@/src/lib/shopifyAdmin');
+  if (!shopTzCache) {
+    try {
+      const r: { shop: { ianaTimezone: string } } = await adminGraphql('query { shop { ianaTimezone } }', {}, 8000);
+      shopTzCache = r.shop?.ianaTimezone || 'America/New_York';
+    } catch { shopTzCache = 'America/New_York'; }
+  }
+  // Offset for that calendar date (handles DST), e.g. "-05:00".
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: shopTzCache, timeZoneName: 'longOffset' })
+    .formatToParts(new Date(`${dateStr}T12:00:00Z`));
+  const raw = parts.find(p => p.type === 'timeZoneName')?.value || 'GMT-05:00';
+  const m = raw.match(/GMT([+-]\d{2}:\d{2})/);
+  return m ? m[1] : '-05:00';
+}
+
 export async function fetchOrdersApiDay(date: string): Promise<{ orders: number; netPlaced: number; totalSales: number } | null> {
   const { adminGraphql } = await import('@/src/lib/shopifyAdmin');
   const skip = marketplaces().filter(m => !m.countInSales).map(m => new RegExp(m.sourceMatch, 'i'));
+  const off = await shopUtcOffset(date);
+  const next = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)) + 1)).toISOString().slice(0, 10);
+  const dayQuery = `created_at:>='${date}T00:00:00${off}' AND created_at:<'${next}T00:00:00${off}'`;
   let after: string | null = null;
   let orders = 0, netPlaced = 0, totalSales = 0;
   for (let page = 0; page < 20; page++) {
@@ -309,7 +333,7 @@ export async function fetchOrdersApiDay(date: string): Promise<{ orders: number;
             currentSubtotalPriceSet { shopMoney { amount } }
             currentTotalPriceSet { shopMoney { amount } } }
         }
-      }`, { q: `created_at:${date}`, after }, 15000);
+      }`, { q: dayQuery, after }, 15000);
     for (const o of r.orders.nodes) {
       if (o.test || o.cancelledAt) continue;
       if (skip.some(re => re.test(o.sourceName || ''))) continue;
