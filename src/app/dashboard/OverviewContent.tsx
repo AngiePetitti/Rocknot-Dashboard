@@ -559,12 +559,17 @@ export default function OverviewContent() {
     const daysInMonth = new Date(y, m, 0).getDate();
     const revPace = mtdSnap.revenue / daysElapsed;
     const spendPace = mtdSnap.adSpend / daysElapsed;
-    // Remaining days project at the month's pace, except today, which uses
-    // its LIVE total whenever that already beats the average day (a sale day
-    // mid-flight would otherwise drag the projection below money already in).
+    // Remaining days project at the month's pace, except today, which is
+    // extrapolated from its LIVE run-rate: money in so far, scaled by how
+    // much of the store day (PT) has passed. On a sale day this reads the
+    // real surge instead of pretending today is an average day; the average
+    // stays as the floor so a slow morning never drags the projection below
+    // the plain pace rule.
     const remainingAfterToday = daysInMonth - daysElapsed - 1;
-    const todayRev = Math.max(todaySnap?.revenue ?? 0, revPace);
-    const todaySpend = Math.max(todaySnap?.adSpend ?? 0, spendPace);
+    const nowPt = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+    const dayFrac = Math.min(1, Math.max(0.2, (nowPt.getHours() + nowPt.getMinutes() / 60) / 24));
+    const todayRev = Math.max((todaySnap?.revenue ?? 0) / dayFrac, todaySnap?.revenue ?? 0, revPace);
+    const todaySpend = Math.max((todaySnap?.adSpend ?? 0) / dayFrac, todaySnap?.adSpend ?? 0, spendPace);
     const revF = mtdSnap.revenue + todayRev + revPace * Math.max(0, remainingAfterToday);
     const spendF = mtdSnap.adSpend + todaySpend + spendPace * Math.max(0, remainingAfterToday);
     // Per-platform projection on the same pace rule.
@@ -576,6 +581,7 @@ export default function OverviewContent() {
     return {
       daysElapsed,
       daysInMonth,
+      todayLive: todaySnap?.revenue ?? null,
       revPace,
       revF,
       spendF,
@@ -1249,7 +1255,7 @@ export default function OverviewContent() {
             <div>
               <h2 className="text-sm font-bold text-gray-700">{forecast.monthName} Forecast</h2>
               <p className="text-xs text-gray-400">
-                Projected month-end — {formatCurrency(forecast.revPace)}/day through {forecast.daysElapsed} of {forecast.daysInMonth} days, plus today&apos;s live total as it grows
+                Projected month-end — {formatCurrency(forecast.revPace)}/day through {forecast.daysElapsed} of {forecast.daysInMonth} days, plus today extrapolated from its live run-rate{forecast.todayLive != null ? ` (today so far: ${formatCurrency(forecast.todayLive)})` : ' (today’s live total not loaded — refresh)'}
                 {forecast.daysElapsed < 4 && <span className="text-amber-600 font-semibold"> · early in the month, low confidence</span>}
               </p>
             </div>
