@@ -14,6 +14,7 @@ const navItems = [
   { href: '/dashboard/products', label: 'Top Products', icon: '📦' },
   { href: '/dashboard/customers', label: 'Customer Intel', icon: '👥' },
   { href: '/dashboard/inventory', label: 'Inventory', icon: '🏭' },
+  { href: '/dashboard/production', label: 'Production Board', icon: '🧵' },
   { href: '/dashboard/returns', label: 'Returns', icon: '↩️' },
   { href: '/dashboard/retention', label: 'Retention', icon: '💌' },
   { href: '/dashboard/traffic', label: 'Traffic', icon: '🚦' },
@@ -43,7 +44,10 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
   const isAdmin = session?.user?.role === 'admin';
   // Hide admin-only items unless the user is an admin. When auth isn't wired up
   // (unauthenticated session), show everything so the pre-auth site is intact.
-  const visibleNav = navItems.filter(i => !i.adminOnly || isAdmin || status === 'unauthenticated');
+  const visibleNav = navItems
+    .filter(i => !i.adminOnly || isAdmin || status === 'unauthenticated')
+    // The Production Board is switched on per client (profile.inventory.productionBoard).
+    .filter(i => i.href !== '/dashboard/production' || client.inventory.productionBoard);
   // Marketplace channels (e.g. Nordstrom) get their own tab, right after Overview.
   const marketplaceNav = (client.marketplaces || []).map(m => ({ href: `/dashboard/channel/${m.key}`, label: m.label, icon: m.icon || '🏬' }));
   // Subscription brands (Loop) get a Subscriptions tab after the channel tabs.

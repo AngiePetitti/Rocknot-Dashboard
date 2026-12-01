@@ -241,10 +241,18 @@ export async function deleteReport(email: string, reportId: string): Promise<voi
 }
 
 // ── Reorders (same private sheet, "Reorders" tab — shared) ───────────────
-// One row per purchase order: when an item is marked ordered it leaves the
-// restock alerts until received. Columns:
-// Id | Product | Variant | Qty | Ordered Date | Ordered By | Status | Received Date | Expected
+// One row per purchase-order line: when an item is marked ordered it leaves
+// the restock alerts until received. Columns:
+// Id | Product | Variant | Qty | Ordered Date | Ordered By | Status | Received Date | Expected | Stage | PO | Stage Date
+// Stage (Production Board) is where an OPEN line is in the factory pipeline;
+// PO groups the lines made in one production run.
 const REORDERS_TAB = 'Reorders';
+const REORDER_COLS = 12;
+const REORDER_RANGE = `${REORDERS_TAB}!A2:L`;
+const REORDER_HEADER = ['Id', 'Product', 'Variant', 'Qty', 'Ordered Date', 'Ordered By', 'Status', 'Received Date', 'Expected', 'Stage', 'PO', 'Stage Date'];
+
+export type ReorderStage = 'ordered' | 'production' | 'shipped';
+export const REORDER_STAGES: ReorderStage[] = ['ordered', 'production', 'shipped'];
 
 export interface Reorder {
   id: string;
@@ -256,23 +264,31 @@ export interface Reorder {
   status: 'open' | 'received';
   receivedDate?: string;
   eta?: string;          // expected arrival, YYYY-MM-DD
+  stage: ReorderStage;   // pipeline stage while open (rows logged before stages existed read as 'ordered')
+  po?: string;           // production-run id shared by the lines ordered together
+  stageDate?: string;    // YYYY-MM-DD the stage last changed
 }
 
+let reordersTabEnsured = false;
 async function ensureReordersTab(sheetId: string): Promise<void> {
+  if (reordersTabEnsured) return;
   try {
     await api(`/${sheetId}:batchUpdate`, {
       method: 'POST',
       body: JSON.stringify({ requests: [{ addSheet: { properties: { title: REORDERS_TAB } } }] }),
     });
-    await api(`/${sheetId}/values/${REORDERS_TAB}!A1?valueInputOption=RAW`, {
-      method: 'PUT',
-      body: JSON.stringify({ range: `${REORDERS_TAB}!A1`, majorDimension: 'ROWS', values: [['Id', 'Product', 'Variant', 'Qty', 'Ordered Date', 'Ordered By', 'Status', 'Received Date', 'Expected']] }),
-    });
   } catch { /* tab already exists */ }
+  // Header is rewritten every time so tabs created before the Stage/PO
+  // columns existed pick them up.
+  await api(`/${sheetId}/values/${REORDERS_TAB}!A1?valueInputOption=RAW`, {
+    method: 'PUT',
+    body: JSON.stringify({ range: `${REORDERS_TAB}!A1`, majorDimension: 'ROWS', values: [REORDER_HEADER] }),
+  }).then(() => { reordersTabEnsured = true; }).catch(() => {});
 }
 
 function rowToReorder(r: string[]): Reorder | null {
   if (!(r[0] || '').trim() || !(r[1] || '').trim()) return null;
+  const stage = (r[9] || '').trim().toLowerCase() as ReorderStage;
   return {
     id: r[0].trim(),
     product: (r[1] || '').trim(),
@@ -283,60 +299,92 @@ function rowToReorder(r: string[]): Reorder | null {
     status: (r[6] || '').trim().toLowerCase() === 'received' ? 'received' : 'open',
     receivedDate: (r[7] || '').trim() || undefined,
     eta: (r[8] || '').trim() || undefined,
+    stage: REORDER_STAGES.includes(stage) ? stage : 'ordered',
+    po: (r[10] || '').trim() || undefined,
+    stageDate: (r[11] || '').trim() || undefined,
   };
 }
+
+function reorderToRow(r: Reorder): string[] {
+  return [r.id, r.product, r.variant, String(r.qty), r.orderedDate, r.orderedBy, r.status, r.receivedDate || '', r.eta || '', r.stage, r.po || '', r.stageDate || ''];
+}
+
+const padRow = (row: string[]): string[] => {
+  const out = row.slice(0, REORDER_COLS);
+  while (out.length < REORDER_COLS) out.push('');
+  return out;
+};
 
 export async function getReorders(): Promise<Reorder[]> {
   const sheetId = await getChatSheetId(false);
   if (!sheetId) return [];
   try {
-    const data = await api(`/${sheetId}/values/${REORDERS_TAB}!A2:I`) as { values?: string[][] };
+    const data = await api(`/${sheetId}/values/${REORDER_RANGE}`) as { values?: string[][] };
     return (data.values || []).map(rowToReorder).filter((r): r is Reorder => r !== null);
   } catch {
     return [];
   }
 }
 
-export async function addReorder(r: Omit<Reorder, 'id' | 'status'>): Promise<Reorder> {
+const newReorderId = () => `po_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+/** Append several PO lines in one write (one production run = one call). */
+export async function addReorders(list: Array<Omit<Reorder, 'id' | 'status' | 'stage'> & { stage?: ReorderStage }>): Promise<Reorder[]> {
+  if (list.length === 0) return [];
   const sheetId = await getChatSheetId(true);
   if (!sheetId) throw new Error('Reorder storage unavailable');
   await ensureReordersTab(sheetId);
-  const reorder: Reorder = { ...r, id: `po_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, status: 'open' };
+  const reorders: Reorder[] = list.map(r => ({ ...r, id: newReorderId(), status: 'open', stage: r.stage || 'ordered' }));
   await api(`/${sheetId}/values/${REORDERS_TAB}!A1:append?valueInputOption=RAW`, {
     method: 'POST',
-    body: JSON.stringify({
-      range: `${REORDERS_TAB}!A1`, majorDimension: 'ROWS',
-      values: [[reorder.id, reorder.product, reorder.variant, String(reorder.qty), reorder.orderedDate, reorder.orderedBy, 'open', '', reorder.eta || '']],
-    }),
+    body: JSON.stringify({ range: `${REORDERS_TAB}!A1`, majorDimension: 'ROWS', values: reorders.map(reorderToRow) }),
   });
-  return reorder;
+  return reorders;
 }
 
-export async function updateReorder(id: string, patch: { status?: 'open' | 'received'; receivedDate?: string; qty?: number; eta?: string }): Promise<void> {
+export async function addReorder(r: Omit<Reorder, 'id' | 'status' | 'stage'> & { stage?: ReorderStage }): Promise<Reorder> {
+  return (await addReorders([r]))[0];
+}
+
+export interface ReorderPatch { status?: 'open' | 'received'; receivedDate?: string; qty?: number; eta?: string; stage?: ReorderStage; stageDate?: string }
+
+/** Apply one patch to several PO lines (a whole production run) in one write. */
+export async function updateReorders(ids: string[], patch: ReorderPatch): Promise<number> {
   const sheetId = await getChatSheetId(false);
   if (!sheetId) throw new Error('Reorder storage unavailable');
-  const data = await api(`/${sheetId}/values/${REORDERS_TAB}!A2:I`) as { values?: string[][] };
+  const data = await api(`/${sheetId}/values/${REORDER_RANGE}`) as { values?: string[][] };
   const rows = data.values || [];
-  const idx = rows.findIndex(r => (r[0] || '').trim() === id);
-  if (idx === -1) throw new Error('Reorder not found');
-  const row = rows[idx];
-  if (patch.qty !== undefined) row[3] = String(patch.qty);
-  if (patch.status) row[6] = patch.status;
-  if (patch.receivedDate !== undefined) row[7] = patch.receivedDate;
-  while (row.length < 9) row.push('');
-  if (patch.eta !== undefined) row[8] = patch.eta;
-  await api(`/${sheetId}/values/${REORDERS_TAB}!A${idx + 2}?valueInputOption=RAW`, {
-    method: 'PUT',
-    body: JSON.stringify({ range: `${REORDERS_TAB}!A${idx + 2}`, majorDimension: 'ROWS', values: [row.slice(0, 9)] }),
+  const want = new Set(ids);
+  const updates: { range: string; majorDimension: 'ROWS'; values: string[][] }[] = [];
+  rows.forEach((raw, idx) => {
+    if (!want.has((raw[0] || '').trim())) return;
+    const row = padRow(raw);
+    if (patch.qty !== undefined) row[3] = String(patch.qty);
+    if (patch.status) row[6] = patch.status;
+    if (patch.receivedDate !== undefined) row[7] = patch.receivedDate;
+    if (patch.eta !== undefined) row[8] = patch.eta;
+    if (patch.stage) row[9] = patch.stage;
+    if (patch.stageDate !== undefined) row[11] = patch.stageDate;
+    updates.push({ range: `${REORDERS_TAB}!A${idx + 2}`, majorDimension: 'ROWS', values: [row] });
   });
+  if (updates.length === 0) throw new Error('Reorder not found');
+  await api(`/${sheetId}/values:batchUpdate`, {
+    method: 'POST',
+    body: JSON.stringify({ valueInputOption: 'RAW', data: updates }),
+  });
+  return updates.length;
+}
+
+export async function updateReorder(id: string, patch: ReorderPatch): Promise<void> {
+  await updateReorders([id], patch);
 }
 
 export async function deleteReorder(id: string): Promise<void> {
   const sheetId = await getChatSheetId(false);
   if (!sheetId) return;
-  const data = await api(`/${sheetId}/values/${REORDERS_TAB}!A2:I`) as { values?: string[][] };
-  const rows = (data.values || []).filter(r => (r[0] || '').trim() !== id);
-  await api(`/${sheetId}/values/${REORDERS_TAB}!A2:I:clear`, { method: 'POST', body: '{}' });
+  const data = await api(`/${sheetId}/values/${REORDER_RANGE}`) as { values?: string[][] };
+  const rows = (data.values || []).filter(r => (r[0] || '').trim() !== id).map(padRow);
+  await api(`/${sheetId}/values/${REORDER_RANGE}:clear`, { method: 'POST', body: '{}' });
   if (rows.length) {
     await api(`/${sheetId}/values/${REORDERS_TAB}!A2?valueInputOption=RAW`, {
       method: 'PUT',
