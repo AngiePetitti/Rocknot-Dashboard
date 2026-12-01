@@ -375,7 +375,7 @@ export async function freshShopifyDays(from: string, to: string, base: OverviewD
           if (!d.date || d.date < from || d.date > to) continue;
           byDate[d.date] = {
             ...(byDate[d.date] || blank(d.date)),
-            revenue: Math.round(d.grossLessDiscounts || d.totalSales), netSales: Math.round(d.netSales),
+            revenue: Math.round(d.netSales || d.totalSales), netSales: Math.round(d.netSales),
             grossLessDiscounts: Math.round(d.grossLessDiscounts), orders: d.orders,
           };
         }
@@ -800,7 +800,8 @@ export async function getOverview(dateFrom: string, dateTo: string): Promise<Ove
     const a = adsByDate[date];
     const s = shopifyByDate[date];
     // Revenue = gross sales − discounts, before returns (per Angie, Nov 2026).
-    const revenue = s ? (s.grossLessDiscounts || s.totalSales) : 0;
+    // Revenue = net sales: gross - discounts - returns (per Angie, Dec 1 2026).
+    const revenue = s ? (s.netSales || s.totalSales) : 0;
     const orders = s ? s.orders : 0;
     const snap = snapByDate[date];
     const pin = pinterestByDate[date];
@@ -877,7 +878,7 @@ export async function getOverview(dateFrom: string, dateTo: string): Promise<Ove
   const totalMerSales = merBasis() === 'gross_less_discounts' ? (totalGld || totalNetSales) : totalNetSales;
   return {
     metrics: {
-      totalRevenue: Math.round(totalGld || totalRevenue),
+      totalRevenue: Math.round(totalNetSales || totalRevenue),
       totalSales: Math.round(totalRevenue),
       totalOrders,
       totalAdSpend: Math.round(totalAdSpend * 100) / 100,
