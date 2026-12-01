@@ -68,18 +68,45 @@ export default function GoalPlan({ actuals }: { actuals: Record<string, Actual> 
   const doneCount = checkpoints.filter(c => status(c) === 'done').length;
   const visible = checkpoints.filter(c => showDone || status(c) !== 'done');
 
+  // Collapsed by default — the full plan is tall enough to swallow a phone
+  // screen. The choice sticks per browser.
+  const [expanded, setExpanded] = useState<boolean>(() => {
+    try { return localStorage.getItem('goalplan_open') === '1'; } catch { return false; }
+  });
+  const toggle = () => {
+    setExpanded(v => {
+      try { localStorage.setItem('goalplan_open', v ? '0' : '1'); } catch { /* private mode */ }
+      return !v;
+    });
+  };
+  const curPlan = plan.find(p => p.month === thisMonth);
+  const curActual = curPlan ? actuals[curPlan.month] : undefined;
+
   return (
     <Card accentColor="#6ee7b7" className="mb-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-        <h2 className="text-sm font-bold text-gray-700">Plan, guardrails and checkpoints</h2>
-        {next && (
-          <span className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${status(next) === 'due' ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>
-            {status(next) === 'due' ? 'Due' : 'Next'}: {fmtDate(next.date)} · {next.title}
+      <button onClick={toggle} className="w-full text-left">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-bold text-gray-700">Plan, guardrails and checkpoints</h2>
+          <span className="flex items-center gap-2">
+            {next && (
+              <span className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${status(next) === 'due' ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>
+                {status(next) === 'due' ? 'Due' : 'Next'}: {fmtDate(next.date)} · {next.title}
+              </span>
+            )}
+            <span className="text-gray-400 text-sm">{expanded ? '▾' : '▸'}</span>
           </span>
+        </div>
+        {!expanded && (
+          <p className="text-xs text-gray-500 mt-1.5">
+            {curPlan ? (
+              <>This month: goal {k$(curPlan.revenueGoal)}{curActual ? ` · ${k$(curActual.revenue)} so far${curPlan.revenueGoal ? ` (${Math.round((curActual.revenue / curPlan.revenueGoal) * 100)}%)` : ''}` : ''} · </>
+            ) : null}
+            {checkpoints.length > 0 ? `${doneCount}/${checkpoints.length} checkpoints done · ` : ''}tap to open the full plan
+          </p>
         )}
-      </div>
+      </button>
 
-      {plan.length > 0 && (
+      {expanded && plan.length > 0 && (
         <div className="overflow-x-auto mb-4">
           <table className="w-full text-sm">
             <thead>
@@ -142,7 +169,7 @@ export default function GoalPlan({ actuals }: { actuals: Record<string, Actual> 
         </div>
       )}
 
-      {checkpoints.length > 0 && (
+      {expanded && checkpoints.length > 0 && (
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wide">Checkpoints</h3>
