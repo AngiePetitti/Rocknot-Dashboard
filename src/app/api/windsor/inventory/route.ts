@@ -9,6 +9,9 @@ const DOMAIN = shopifyDomain();
 // Rocknot's hand-audited bag/strap consolidation rules only apply to Rocknot's
 // catalog. Every other client gets the standard model: one row per variant.
 const BAG_MODE = getClient().inventory.mode === 'rocknot-bags';
+// Photos and 30-day sales feed the Production Board only — deployments without
+// it make exactly the Shopify calls they always did.
+const BOARD = Boolean(getClient().inventory.productionBoard);
 
 export interface InventoryItem {
   id: string;
@@ -261,7 +264,7 @@ export async function GET() {
     // (a strap that took off this month needs more than its 90-day average
     // says). Guarded: if this second query is throttled the board falls back
     // to the 90-day pace.
-    const sold30Promise: Promise<Map<string, number> | null> = runShopifyQL(
+    const sold30Promise: Promise<Map<string, number> | null> = !BOARD ? Promise.resolve(null) : runShopifyQL(
       `FROM inventory
        SHOW inventory_units_sold
        GROUP BY product_title, product_variant_title
@@ -289,7 +292,7 @@ export async function GET() {
       ),
       fetchVariantPrices(),
       sold30Promise,
-      fetchProductImages(),
+      BOARD ? fetchProductImages() : Promise.resolve(new Map<string, string>()),
     ]);
 
     if (rows.length === 0) {

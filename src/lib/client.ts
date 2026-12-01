@@ -380,6 +380,8 @@ export interface ClientProfile {
      * "standard": one row per Shopify variant, no special-casing.
      */
     mode: 'rocknot-bags' | 'standard';
+    /** Production Board tab (grouped reorder cards, factory names, PO stages). Off unless set. */
+    productionBoard?: boolean;
   };
   creatives: {
     /** Founder on-camera brief track (null = only video-edit and static tracks). */
@@ -466,7 +468,7 @@ const ROCKNOT: ClientProfile = {
     },
   },
   goals: { defaultAnnualTarget: 4_000_000, targetMer: 3.5, targetRoas: 3.5, targetCac: 100 },
-  inventory: { mode: 'rocknot-bags' },
+  inventory: { mode: 'rocknot-bags', productionBoard: true },
   creatives: {
     founderTrack: { label: 'Orly', personName: 'Orly' },
     driveFolders: [
