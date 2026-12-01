@@ -186,7 +186,7 @@ export default function ChannelContent({ channelKey }: { channelKey: string }) {
                     </div>
                   )}
                   <div className="flex justify-between">
-                    <span className="text-gray-600">Cost of goods {data.economics.cogsPct != null ? `(${data.economics.cogsPct}% of gross)` : ''}</span>
+                    <span className="text-gray-600">Cost of goods {data.economics.cogsPct != null ? `(${data.economics.cogsPct}% of gross less restocked returns)` : ''}</span>
                     <span className="tabular-nums text-gray-600">{data.economics.cogs != null ? `− ${$(data.economics.cogs)}` : 'no margin on file'}</span>
                   </div>
                   <div className="flex justify-between border-t border-gray-100 pt-2">

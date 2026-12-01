@@ -271,6 +271,10 @@ export interface ClientProfile {
      * the COGS / contribution cards stay hidden until books are connected.
      */
     grossMarginPct: number | null;
+    /** Share of returned units that come back restockable (0-100). Channel
+     *  COGS only charges the units actually consumed: gross − restockable
+     *  returns. Default 85 (per Angie, Dec 1 2026: "mostly resellable"). */
+    returnsRestockablePct?: number;
     /**
      * The team's marketing budgeting Google Sheet (link-shared, read as CSV):
      * one row per expense line, one column per month. Feeds the Overview's
@@ -532,6 +536,7 @@ const KAILEEP: ClientProfile = {
   },
   finance: {
     qbAccountMatch: 'kailee', grossMarginPct: 89, // per Airin, Sep 2026: ~89% gross margin across the board
+    returnsRestockablePct: 85, // bridal returns come back mostly resellable (per Angie, Dec 1 2026)
     // "2026 Marketing Budgeting Sheet - SHOPIFY ONLY", tab FOR DASHBOARD (Oct 2026, per Angie).
     expensesSheet: { id: '1Zl7XNRfsruSxyGoPDcTGPYr3z7Pabu4E5qYdnbQkjDg', tab: 'FOR DASHBOARD', year: 2026 },
     // No hidden retainer: Airin carries the agency fee in the sheet's "PAID ADS"
