@@ -598,7 +598,10 @@ export async function getOverview(dateFrom: string, dateTo: string): Promise<Ove
   // runs concurrently with everything else (it previously ran serially at the
   // end and added seconds to every Yesterday load).
   const laTodayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
-  const wantsOrdersCheck = dateFrom === dateTo && dateTo <= laTodayStr && (Date.parse(laTodayStr) - Date.parse(dateTo)) <= 86400000;
+  // Any range ENDING today or yesterday gets its final day cross-checked —
+  // a month view opened the morning after (Dec 1 reading November) was
+  // missing Cyber Monday evening because only one-day ranges were covered.
+  const wantsOrdersCheck = dateFrom <= dateTo && dateTo <= laTodayStr && (Date.parse(laTodayStr) - Date.parse(dateTo)) <= 86400000;
   const ordersCheckPromise = wantsOrdersCheck ? fetchOrdersApiDay(dateTo).catch(() => null) : Promise.resolve(null);
   // The per-day Shopify report stays protected from ShopifyQL rate-limit
   // contention: the OTHER ShopifyQL queries (conversion, customer split,
@@ -661,7 +664,13 @@ export async function getOverview(dateFrom: string, dateTo: string): Promise<Ove
   if (wantsOrdersCheck) {
     try {
       {
-        const reported = shopifyDays.length ? shopifyDays.reduce((s, d) => s + d.orders, 0) : (shopifyTotals?.orders ?? 0);
+        // Only the range's FINAL day is in doubt (the report backfills it
+        // over the following hours); earlier days are settled. Compare and,
+        // when short, replace that one day — the rest of the range stands.
+        const lastDayIdx = shopifyDays.findIndex(d => d.date === dateTo);
+        const reported = lastDayIdx >= 0
+          ? shopifyDays[lastDayIdx].orders
+          : shopifyDays.length ? 0 : (shopifyTotals?.orders ?? 0);
         const live = await ordersCheckPromise;
         if (live && live.orders > 0 && reported < live.orders * 0.85) {
           const rebuilt: ShopifyDay = {
@@ -670,9 +679,19 @@ export async function getOverview(dateFrom: string, dateTo: string): Promise<Ove
             grossLessDiscounts: live.netPlaced, aovBasis: live.netPlaced,
             totalSales: live.totalSales,
           };
-          shopifyDays.length = 0; shopifyDays.push(rebuilt);
-          shopifyTotals = null;
-          shopifyQlError = `${shopifyQlError ? shopifyQlError + ' / ' : ''}report showed ${reported} orders vs ${live.orders} live; rebuilt from the Orders API`;
+          if (shopifyDays.length) {
+            if (lastDayIdx >= 0) shopifyDays[lastDayIdx] = rebuilt; else shopifyDays.push(rebuilt);
+            // Totals from the per-day query would double-count; with a
+            // patched day the per-day rows are the source of truth.
+            if (dateFrom === dateTo) shopifyTotals = null;
+          } else if (dateFrom === dateTo) {
+            // One-day range with no per-day rows at all: the rebuilt day IS
+            // the range. A longer range without per-day rows keeps its
+            // totals-call numbers — one day must not replace a month.
+            shopifyDays.push(rebuilt);
+            shopifyTotals = null;
+          }
+          shopifyQlError = `${shopifyQlError ? shopifyQlError + ' / ' : ''}report showed ${reported} orders for ${dateTo} vs ${live.orders} live; that day rebuilt from the Orders API`;
         }
       }
     } catch { /* cross-check is best effort — never take the page down */ }
