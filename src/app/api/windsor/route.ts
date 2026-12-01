@@ -33,7 +33,7 @@ import { cacheHeaders, settledEnd } from '@/src/lib/cacheHeaders';
 import { mtdRange } from '@/src/lib/utils';
 import { fetchMetaToday, fetchMetaDaily } from '@/src/lib/metaLive';
 import { fetchSnapToday } from '@/src/lib/snapLive';
-import { metaAccountNameMatch, hasPlatform, windsorParams, usesDirectData, merBasis, getClient } from '@/src/lib/client';
+import { metaAccountNameMatch, hasPlatform, windsorParams, usesDirectData, merBasis, revenueBasis, getClient } from '@/src/lib/client';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -539,7 +539,7 @@ async function directPeriod(from: string, to: string, lite = false): Promise<Dir
   let totalSales = 0, netSales = 0, returnFees = 0, aovBasis = 0, orders = 0, grossLessDiscounts = 0;
   for (const d of shopify.rows) {
     totalSales += d.totalSales; netSales += d.netSales; returnFees += d.returnFees; aovBasis += d.aovBasis; orders += d.orders; grossLessDiscounts += d.grossLessDiscounts || 0;
-    const r = day(d.date); r.revenue += d.netSales || d.totalSales; r.orders += d.orders;
+    const r = day(d.date); r.revenue += (revenueBasis() === 'net' ? d.netSales : d.grossLessDiscounts || 0) || d.totalSales; r.orders += d.orders;
   }
   // The analytics feed trails the admin under load, and only the range's
   // FINAL day is in doubt (earlier days settled long ago). When the Orders
@@ -576,8 +576,8 @@ async function directPeriod(from: string, to: string, lite = false): Promise<Dir
   const merBase = merBasis() === 'gross_less_discounts' ? (grossLessDiscounts || net) : net;
   const merNet = merBase + mk.filter(m => m.inMer && !m.inSales).reduce((s, m) => s + m.netSales, 0);
   const metrics: Record<string, number> = {
-    // Revenue = net sales: gross − discounts − returns (per Angie, Dec 1 2026).
-    totalRevenue: Math.round(netSales || totalSales),
+    // Revenue basis is per client: Rocknot net sales, others gross − discounts.
+    totalRevenue: Math.round((revenueBasis() === 'net' ? netSales : grossLessDiscounts) || totalSales),
     totalSales: Math.round(totalSales),
     grossLessDiscounts: Math.round(grossLessDiscounts),
     netSales: Math.round(net),
@@ -908,7 +908,7 @@ export async function GET(request: NextRequest) {
         const liveMerSales = merBasis() === 'gross_less_discounts' ? (liveGld || liveNetSales || liveRevenue) : (liveNetSales || liveRevenue);
         const liveAovBasis = shopifyLive.reduce((s, d) => s + d.aovBasis, 0);
         if (liveRevenue > 0 || liveOrders > 0) {
-          current.metrics.totalRevenue = Math.round(liveNetSales || liveRevenue);
+          current.metrics.totalRevenue = Math.round((revenueBasis() === 'net' ? liveNetSales : liveGld) || liveRevenue);
           current.metrics.totalSales = Math.round(liveRevenue);
           current.metrics.grossLessDiscounts = Math.round(liveGld);
           current.metrics.netSales = Math.round(liveNetSales || liveRevenue);
@@ -925,10 +925,10 @@ export async function GET(request: NextRequest) {
           current.metrics.mer = current.metrics.totalAdSpend > 0
             ? Math.round((liveMerSales / current.metrics.totalAdSpend) * 100) / 100 : 0;
           if (current.revenueData.length > 0) {
-            current.revenueData[0].revenue = Math.round(liveNetSales || liveRevenue);
+            current.revenueData[0].revenue = Math.round((revenueBasis() === 'net' ? liveNetSales : liveGld) || liveRevenue);
             current.revenueData[0].orders = liveOrders;
           } else {
-            current.revenueData = [{ date: currentParams.date_from, revenue: Math.round(liveNetSales || liveRevenue), totalSales: Math.round(liveRevenue), netSales: Math.round(liveNetSales || liveRevenue), ...(merBasis() === 'gross_less_discounts' ? { grossLessDiscounts: Math.round(liveMerSales) } : {}), orders: liveOrders, adSpend: current.metrics.totalAdSpend }];
+            current.revenueData = [{ date: currentParams.date_from, revenue: Math.round((revenueBasis() === 'net' ? liveNetSales : liveGld) || liveRevenue), totalSales: Math.round(liveRevenue), netSales: Math.round(liveNetSales || liveRevenue), ...(merBasis() === 'gross_less_discounts' ? { grossLessDiscounts: Math.round(liveMerSales) } : {}), orders: liveOrders, adSpend: current.metrics.totalAdSpend }];
           }
         }
       }

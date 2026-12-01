@@ -306,6 +306,9 @@ export interface ClientProfile {
      * returns processed later. Contribution margin stays on net sales either way.
      */
     merBasis?: 'net' | 'gross_less_discounts';
+    /** The Overview's headline Revenue: 'net' = gross − discounts − returns
+     *  (Rocknot, per Angie Dec 1 2026); default 'gross_less_discounts'. */
+    revenueBasis?: 'net' | 'gross_less_discounts';
   };
   windsor: {
     /**
@@ -436,7 +439,7 @@ const ROCKNOT: ClientProfile = {
     metaAccountIdDefault: '165092079662754',
   },
   finance: { qbAccountMatch: 'rocknot', grossMarginPct: null, expensesSheet: null }, // QuickBooks connected — booked months set the basis
-  revenue: { includeReturnFees: false },
+  revenue: { includeReturnFees: false, revenueBasis: 'net' },
   windsor: {
     accounts: {
       // Ids as they appear in Rocknot's Windsor → BigQuery tasks (select_accounts=).
@@ -937,6 +940,10 @@ export function includeReturnFees(profile: ClientProfile = getClient()): boolean
 /** The sales basis for the Overview's MER numerators (see ClientProfile.revenue.merBasis). */
 export function merBasis(profile: ClientProfile = getClient()): 'net' | 'gross_less_discounts' {
   return profile.revenue.merBasis ?? 'net';
+}
+/** The sales basis for the Overview's headline Revenue and daily chart. */
+export function revenueBasis(profile: ClientProfile = getClient()): 'net' | 'gross_less_discounts' {
+  return profile.revenue.revenueBasis ?? 'gross_less_discounts';
 }
 
 /** Product lines for this client ([] when the brand reports as one line). */

@@ -1,6 +1,6 @@
 import { runQuery, getDataset, dedupedOrdersCte, tableExists, dailyShopifySalesSql, shopifyOrdersFilter, googleSource, metaSource } from '@/src/lib/bigquery';
 import { AD_CREDITS, creditAppliedInRange } from '@/src/lib/adCredits';
-import { shopifyDomain, metaAccountSql, hasPlatform, includeReturnFees, storeOnlyWhere, salesWhere, merBasis, marketplaces } from '@/src/lib/client';
+import { shopifyDomain, metaAccountSql, hasPlatform, includeReturnFees, storeOnlyWhere, salesWhere, merBasis, revenueBasis, marketplaces } from '@/src/lib/client';
 import { fetchHumanConversion } from '@/src/lib/traffic';
 import { fetchMarketplaceTotals, MarketplaceTotals } from '@/src/lib/channel';
 import { runShopifyQLRaw } from '@/src/lib/shopifyql';
@@ -375,7 +375,7 @@ export async function freshShopifyDays(from: string, to: string, base: OverviewD
           if (!d.date || d.date < from || d.date > to) continue;
           byDate[d.date] = {
             ...(byDate[d.date] || blank(d.date)),
-            revenue: Math.round(d.netSales || d.totalSales), netSales: Math.round(d.netSales),
+            revenue: Math.round((revenueBasis() === 'net' ? d.netSales : d.grossLessDiscounts || 0) || d.totalSales), netSales: Math.round(d.netSales),
             grossLessDiscounts: Math.round(d.grossLessDiscounts), orders: d.orders,
           };
         }
@@ -800,8 +800,9 @@ export async function getOverview(dateFrom: string, dateTo: string): Promise<Ove
     const a = adsByDate[date];
     const s = shopifyByDate[date];
     // Revenue = gross sales − discounts, before returns (per Angie, Nov 2026).
-    // Revenue = net sales: gross - discounts - returns (per Angie, Dec 1 2026).
-    const revenue = s ? (s.netSales || s.totalSales) : 0;
+    // Headline revenue follows the client's revenueBasis: Rocknot = net
+    // sales (gross - discounts - returns); others = gross - discounts.
+    const revenue = s ? ((revenueBasis() === 'net' ? s.netSales : s.grossLessDiscounts) || s.totalSales) : 0;
     const orders = s ? s.orders : 0;
     const snap = snapByDate[date];
     const pin = pinterestByDate[date];
@@ -878,7 +879,7 @@ export async function getOverview(dateFrom: string, dateTo: string): Promise<Ove
   const totalMerSales = merBasis() === 'gross_less_discounts' ? (totalGld || totalNetSales) : totalNetSales;
   return {
     metrics: {
-      totalRevenue: Math.round(totalNetSales || totalRevenue),
+      totalRevenue: Math.round((revenueBasis() === 'net' ? totalNetSales : totalGld) || totalRevenue),
       totalSales: Math.round(totalRevenue),
       totalOrders,
       totalAdSpend: Math.round(totalAdSpend * 100) / 100,
