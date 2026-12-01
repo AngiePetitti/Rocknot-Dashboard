@@ -14,6 +14,7 @@ const navItems = [
   { href: '/dashboard/products', label: 'Top Products', icon: '📦' },
   { href: '/dashboard/customers', label: 'Customer Intel', icon: '👥' },
   { href: '/dashboard/inventory', label: 'Inventory', icon: '🏭' },
+  { href: '/dashboard/production', label: 'Production Board', icon: '🧵' },
   { href: '/dashboard/returns', label: 'Returns', icon: '↩️' },
   { href: '/dashboard/retention', label: 'Retention', icon: '💌' },
   { href: '/dashboard/traffic', label: 'Traffic', icon: '🚦' },

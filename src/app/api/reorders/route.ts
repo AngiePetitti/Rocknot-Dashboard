@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions, authConfigured } from '@/src/lib/auth';
-import { getReorders, addReorder, updateReorder, deleteReorder, isChatStoreConfigured } from '@/src/lib/chatStore';
+import { getReorders, addReorder, addReorders, updateReorder, updateReorders, deleteReorder, isChatStoreConfigured, REORDER_STAGES, ReorderStage } from '@/src/lib/chatStore';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,15 +16,12 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Reorder storage not configured' }, { status: 500 });
-  let body: { product?: string; variant?: string; qty?: number; orderedDate?: string; eta?: string };
+  let body: { product?: string; variant?: string; qty?: number; orderedDate?: string; eta?: string; lines?: { product?: string; variant?: string; qty?: number }[] };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
-  const product = (body.product || '').trim();
-  const qty = Math.max(0, Math.round(Number(body.qty) || 0));
-  if (!product || qty <= 0) return NextResponse.json({ error: 'Product and a positive quantity are required' }, { status: 400 });
 
   let orderedBy = '';
   if (authConfigured()) {
@@ -33,9 +30,29 @@ export async function POST(req: NextRequest) {
   }
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
   const orderedDate = /^\d{4}-\d{2}-\d{2}$/.test(body.orderedDate || '') ? body.orderedDate! : today;
+  const eta = /^\d{4}-\d{2}-\d{2}$/.test(body.eta || '') ? body.eta : undefined;
+
+  // Production Board: one production run = several lines (the priority length
+  // plus the other lengths made from the same material), sharing one PO id.
+  if (Array.isArray(body.lines)) {
+    const lines = body.lines
+      .map(l => ({ product: (l.product || '').trim(), variant: (l.variant || '').trim(), qty: Math.max(0, Math.round(Number(l.qty) || 0)) }))
+      .filter(l => l.product && l.qty > 0);
+    if (lines.length === 0) return NextResponse.json({ error: 'At least one line with a positive quantity is required' }, { status: 400 });
+    const po = `run_${Date.now().toString(36)}`;
+    try {
+      const reorders = await addReorders(lines.map(l => ({ ...l, orderedDate, orderedBy, eta, po, stage: 'ordered' as const, stageDate: today })));
+      return NextResponse.json({ ok: true, po, reorders });
+    } catch (err) {
+      return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
+    }
+  }
+
+  const product = (body.product || '').trim();
+  const qty = Math.max(0, Math.round(Number(body.qty) || 0));
+  if (!product || qty <= 0) return NextResponse.json({ error: 'Product and a positive quantity are required' }, { status: 400 });
 
   try {
-    const eta = /^\d{4}-\d{2}-\d{2}$/.test(body.eta || '') ? body.eta : undefined;
     const reorder = await addReorder({ product, variant: (body.variant || '').trim(), qty, orderedDate, orderedBy, eta });
     return NextResponse.json({ ok: true, reorder });
   } catch (err) {
@@ -44,14 +61,35 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  let body: { id?: string; action?: string; qty?: number; eta?: string };
+  let body: { id?: string; ids?: string[]; action?: string; qty?: number; eta?: string; stage?: string };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
-  if (!body.id) return NextResponse.json({ error: 'id required' }, { status: 400 });
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+
+  // Production Board: move a whole production run (every line id given) to a
+  // pipeline stage in one tap. 'received' closes the lines; any other stage
+  // (re)opens them, so a mis-tap on Received can be undone.
+  if (body.action === 'stage') {
+    const ids = (Array.isArray(body.ids) ? body.ids : body.id ? [body.id] : []).filter(i => typeof i === 'string' && i);
+    if (ids.length === 0) return NextResponse.json({ error: 'ids required' }, { status: 400 });
+    try {
+      if (body.stage === 'received') {
+        await updateReorders(ids, { status: 'received', receivedDate: today });
+      } else if (REORDER_STAGES.includes(body.stage as ReorderStage)) {
+        await updateReorders(ids, { status: 'open', receivedDate: '', stage: body.stage as ReorderStage, stageDate: today });
+      } else {
+        return NextResponse.json({ error: 'Unknown stage' }, { status: 400 });
+      }
+      return NextResponse.json({ ok: true });
+    } catch (err) {
+      return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
+    }
+  }
+
+  if (!body.id) return NextResponse.json({ error: 'id required' }, { status: 400 });
   try {
     if (body.action === 'received') {
       await updateReorder(body.id, { status: 'received', receivedDate: today });
