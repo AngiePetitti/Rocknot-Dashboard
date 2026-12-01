@@ -104,8 +104,9 @@ export async function fetchChannel(key: string, from: string, to: string, prior?
   ]);
 
   // Contribution: net after returns − marketplace commission − cost of goods.
-  // Commission comes from the profile (null until Kailee confirms the rate);
-  // COGS from the profile's gross margin (89% → 11% of net).
+  // Commission comes from the profile (null until Kailee confirms the rate).
+  // COGS is charged on GROSS sales (per Angie, Dec 1 2026): every shipped
+  // unit costs money to make whether or not it comes back.
   const gm = getClient().finance.grossMarginPct;
   const cogsPct = gm != null ? 100 - gm : null;
   const commission = channel.commissionPct != null ? totals.net * channel.commissionPct / 100 : null;
@@ -115,7 +116,7 @@ export async function fetchChannel(key: string, from: string, to: string, prior?
   const returnCount = channel.returnFee == null ? null : returnedItems != null ? returnedItems : (avgGrossPerOrder > 0 ? Math.round(totals.returns / avgGrossPerOrder) : 0);
   const returnCountBasis = channel.returnFee == null ? null : returnedItems != null ? 'items' as const : 'estimated' as const;
   const returnCharges = channel.returnFee != null && returnCount != null ? returnCount * channel.returnFee : null;
-  const cogs = cogsPct != null ? totals.net * cogsPct / 100 : null;
+  const cogs = cogsPct != null ? totals.gross * cogsPct / 100 : null;
   const contribution = totals.net - (commission ?? 0) - (returnCharges ?? 0) - (cogs ?? 0);
   const economics = {
     commissionPct: channel.commissionPct, commission,
