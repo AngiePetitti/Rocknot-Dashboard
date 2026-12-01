@@ -7,11 +7,12 @@ import { getOverview, fetchShopifyDaily, fetchShopifyTotals, fetchShopifyCustome
 // True for a one-day range landing on today or yesterday (LA time) — the days
 // Shopify's analytics feed can trail its own admin, badly so under Black
 // Friday order volume. Those days get a real-time Orders API cross-check.
-function oneDayRecent(from: string, to: string): boolean {
-  if (from !== to) return false;
+function rangeEndsRecent(from: string, to: string): boolean {
+  if (from > to) return false;
   const laToday = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
   return to <= laToday && (Date.parse(laToday) - Date.parse(to)) <= 86400000;
 }
+const oneDayRecent = (from: string, to: string): boolean => from === to && rangeEndsRecent(from, to);
 import { fetchMarketplaceTotals } from '@/src/lib/channel';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/src/lib/auth';
@@ -527,7 +528,7 @@ async function directPeriod(from: string, to: string, lite = false): Promise<Dir
       .catch((e: unknown) => ({ rows: [] as Awaited<ReturnType<typeof fetchShopifyDaily>>, err: e instanceof Error ? e.message : String(e) })),
     hasPlatform('meta') ? fetchMetaDaily(from, to).catch(() => null) : Promise.resolve(null),
     lite ? Promise.resolve(null) : fetchShopifyCustomerSplit(from, to).catch(() => null),
-    oneDayRecent(from, to) ? fetchOrdersApiDay(to).catch(() => null) : Promise.resolve(null),
+    rangeEndsRecent(from, to) ? fetchOrdersApiDay(to).catch(() => null) : Promise.resolve(null),
   ]);
 
   const byDate = new Map<string, { date: string; revenue: number; orders: number; adSpend: number }>();
@@ -540,16 +541,26 @@ async function directPeriod(from: string, to: string, lite = false): Promise<Dir
     totalSales += d.totalSales; netSales += d.netSales; returnFees += d.returnFees; aovBasis += d.aovBasis; orders += d.orders; grossLessDiscounts += d.grossLessDiscounts || 0;
     const r = day(d.date); r.revenue += d.grossLessDiscounts || d.totalSales; r.orders += d.orders;
   }
-  // The analytics feed trails the admin under load; when the Orders API has
-  // 15%+ more orders for the day, rebuild the day from the orders themselves.
+  // The analytics feed trails the admin under load, and only the range's
+  // FINAL day is in doubt (earlier days settled long ago). When the Orders
+  // API shows more orders for that day (today: any more; yesterday: 15%+
+  // more), swap just that day's numbers for the real ones — a month view
+  // opened the morning after keeps its other 29 days untouched.
   const laNow = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
-  const liveDayCheck = to === laNow ? 1 : 1.15; // today: the real-time count simply wins
-  if (ordersCheck && ordersCheck.orders > orders * liveDayCheck) {
-    totalSales = ordersCheck.totalSales; netSales = ordersCheck.netPlaced;
-    grossLessDiscounts = ordersCheck.netPlaced; aovBasis = ordersCheck.netPlaced;
-    returnFees = 0; orders = ordersCheck.orders;
-    byDate.clear();
-    const r = day(to); r.revenue = ordersCheck.netPlaced; r.orders = ordersCheck.orders;
+  if (ordersCheck && ordersCheck.orders > 0) {
+    const lastRow = shopify.rows.find(d => d.date === to);
+    const reported = lastRow?.orders ?? 0;
+    const short = to === laNow ? ordersCheck.orders > reported : reported < ordersCheck.orders * 0.85;
+    if (short) {
+      if (lastRow) {
+        totalSales -= lastRow.totalSales; netSales -= lastRow.netSales; returnFees -= lastRow.returnFees;
+        aovBasis -= lastRow.aovBasis; orders -= lastRow.orders; grossLessDiscounts -= lastRow.grossLessDiscounts || 0;
+        const r0 = day(to); r0.revenue -= lastRow.grossLessDiscounts || lastRow.totalSales; r0.orders -= lastRow.orders;
+      }
+      totalSales += ordersCheck.totalSales; netSales += ordersCheck.netPlaced;
+      grossLessDiscounts += ordersCheck.netPlaced; aovBasis += ordersCheck.netPlaced; orders += ordersCheck.orders;
+      const r = day(to); r.revenue += ordersCheck.netPlaced; r.orders += ordersCheck.orders;
+    }
   }
   let metaSpend = 0, metaRevenue = 0;
   for (const d of meta ?? []) {
