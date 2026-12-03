@@ -59,7 +59,7 @@ function readCustom(v: unknown): CustomItem[] {
 }
 
 interface Season { until: string; note: string }
-interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[]; attachments: Record<string, RefFile[]>; legacyImported: string }
+interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[]; attachments: Record<string, RefFile[]>; legacyImported: string; legacyProdImported: string }
 
 function readSeasonal(v: unknown): Record<string, Season> {
   const out: Record<string, Season> = {};
@@ -72,7 +72,7 @@ function readSeasonal(v: unknown): Record<string, Season> {
 
 async function load(): Promise<BoardMeta> {
   const raw = await loadDoc(DOC);
-  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, legacyImported: '' };
+  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, legacyImported: '', legacyProdImported: '' };
   try {
     const parsed = JSON.parse(raw) as Partial<BoardMeta>;
     return {
@@ -83,9 +83,10 @@ async function load(): Promise<BoardMeta> {
       custom: readCustom(parsed.custom),
       attachments: readAttachments(parsed.attachments),
       legacyImported: typeof parsed.legacyImported === 'string' ? parsed.legacyImported : '',
+      legacyProdImported: typeof parsed.legacyProdImported === 'string' ? parsed.legacyProdImported : '',
     };
   } catch {
-    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, legacyImported: '' };
+    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, legacyImported: '', legacyProdImported: '' };
   }
 }
 
@@ -105,7 +106,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Storage not configured' }, { status: 500 });
-  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; attachKey?: string; files?: unknown; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean };
+  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; attachKey?: string; files?: unknown; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string };
   try {
     body = await req.json();
   } catch {
@@ -145,7 +146,9 @@ export async function POST(req: NextRequest) {
       if (!(await boardAccess(meta.planners)).canManage) return NextResponse.json({ error: 'Only the owner can do this' }, { status: 403 });
       const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
       if (Array.isArray(body.importLegacy)) {
-        if (meta.legacyImported) return NextResponse.json({ error: 'The old sheets were already brought in. Nothing was added again.' }, { status: 409 });
+        // The in-production orders are moved over on their own, ahead of the reviewed list.
+        const prodOnly = body.legacyPart === 'production';
+        if (prodOnly ? meta.legacyProdImported || meta.legacyImported : meta.legacyImported) return NextResponse.json({ error: 'The old sheets were already brought in. Nothing was added again.' }, { status: 409 });
         const lines = body.importLegacy
           .map(l => ({ product: String(l.product || '').trim().slice(0, 200), variant: String(l.variant || '').trim().slice(0, 120), qty: Math.max(0, Math.round(Number(l.qty) || 0)),
             stage: (l.stage === 'production' || l.stage === 'shipped' ? l.stage : 'ordered') as 'ordered' | 'production' | 'shipped' }))
@@ -155,7 +158,7 @@ export async function POST(req: NextRequest) {
         const by = session?.user?.email?.split('@')[0] || 'old sheet';
         await addReorders(lines.map(l => ({ ...l, orderedDate: today, orderedBy: 'old sheet', approvedBy: by, po: `oldsheet_${l.stage}`, stageDate: today })));
       }
-      meta.legacyImported = today;
+      if (body.legacyPart === 'production' && Array.isArray(body.importLegacy)) meta.legacyProdImported = today; else meta.legacyImported = today;
     } else if (typeof body.attachKey === 'string' && body.attachKey) {
       // Reference files for an order that has been placed, by product key.
       const files = readFiles(body.files);

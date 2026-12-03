@@ -11,7 +11,7 @@ const STAGE_LABEL: Record<LegacyStage, string> = { ordered: 'Factory queue', pro
 
 interface Edit { on?: boolean; qty?: string; stage?: LegacyStage; target?: string }
 
-export default function LegacyImport({ inv, onDone }: { inv: InvLike[]; onDone: () => void }) {
+export default function LegacyImport({ inv, onDone, skipProduction }: { inv: InvLike[]; onDone: () => void; skipProduction?: boolean }) {
   const [open, setOpen] = useState(false);
   const [box, setBox] = useState('');
   const [edits, setEdits] = useState<Record<number, Edit>>({});
@@ -37,7 +37,7 @@ export default function LegacyImport({ inv, onDone }: { inv: InvLike[]; onDone: 
     const [prod, variant] = known ? target.split(' | ') : [l.isNew ? `[New 新品] ${l.family}` : l.family, l.option];
     const needsCheck = on && (qty <= 0 || (!l.isNew && !known) || !!l.note);
     return { i, l, sheetName, target, known, qty, on, stage: e.stage ?? l.stage, product: prod, variant: variant || '', needsCheck };
-  });
+  }).filter(r => !(skipProduction && r.l.stage !== 'ordered')); // in production and shipped were moved over already
   const chosen = rows.filter(r => r.on && r.qty > 0);
   const units = chosen.reduce((s, r) => s + r.qty, 0);
   const unmatched = rows.filter(r => r.on && !r.l.isNew && !r.known).length;
@@ -62,7 +62,7 @@ export default function LegacyImport({ inv, onDone }: { inv: InvLike[]; onDone: 
   if (!open) {
     return (
       <div className="mb-4 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3">
-        <p className="flex-1 min-w-[240px] text-sm text-amber-900"><b>Orders from the old Google Sheets are not on this board yet.</b> {LEGACY_ORDERS.length} lines already placed with the factory are ready to check and bring in. Only you see this.</p>
+        <p className="flex-1 min-w-[240px] text-sm text-amber-900"><b>Orders from the old Google Sheets are not on this board yet.</b> {rows.length} lines already placed with the factory are ready to check and bring in. Only you see this.</p>
         <button type="button" onClick={() => setOpen(true)} className="text-sm font-semibold px-3 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white">Review and bring in</button>
         <button type="button" disabled={busy} onClick={() => { if (window.confirm('Hide this for good without bringing anything in?')) send({ hideLegacy: true }); }} className="text-xs text-amber-800 underline">Not needed</button>
       </div>

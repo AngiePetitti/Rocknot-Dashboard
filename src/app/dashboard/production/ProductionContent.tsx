@@ -1,10 +1,11 @@
 'use client';
 
 import { cachedJson } from '@/src/lib/clientCache';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Header from '@/src/components/Header';
 import { useClient } from '@/src/components/ClientProvider';
 import LegacyImport from './LegacyImport';
+import { LEGACY_ORDERS, matchLegacy } from '@/src/lib/legacyOrders';
 import { RunStages, Photo, Lightbox, toRuns, clean, todayPst, plusDays, shortDate, zhDate, Line, RunPatch, RefFile, RefFiles } from '@/src/components/production/RunCards';
 
 // ── Production Board ─────────────────────────────────────────────────────
@@ -107,6 +108,11 @@ export default function ProductionContent() {
   const [customBusy, setCustomBusy] = useState('');
   // '' = the old sheets' orders have not been brought in yet (owner-only banner).
   const [legacyImported, setLegacyImported] = useState<string | null>(null);
+  // The old sheets' in-production orders are moved into In production on their
+  // own, once, the first time the owner opens the board (no review needed).
+  const [legacyProd, setLegacyProd] = useState<string | null>(null);
+  const [legacyProdNote, setLegacyProdNote] = useState('');
+  const legacyProdSent = useRef(false);
   // Reference photos / videos: per placed order (by product key), and whether file storage is switched on.
   const [attachments, setAttachments] = useState<Record<string, RefFile[]>>({});
   const [uploadsOn, setUploadsOn] = useState(false);
@@ -189,7 +195,7 @@ export default function ProductionContent() {
   useEffect(() => {
     loadReorders();
     fetch('/api/production', { cache: 'no-store' }).then(r => r.json())
-      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom); if (d?.configured) setLegacyImported(typeof d.legacyImported === 'string' ? d.legacyImported : ''); if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
+      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom); if (d?.configured) { setLegacyImported(typeof d.legacyImported === 'string' ? d.legacyImported : ''); setLegacyProd(typeof d.legacyProdImported === 'string' ? d.legacyProdImported : ''); } if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
         const plan = d?.canPlan !== false; setCanPlan(plan); setCanManage(Boolean(d?.canManage)); setPlanners(Array.isArray(d?.planners) ? d.planners : []); })
       .catch(() => {});
     fetch('/api/discontinued', { cache: 'no-store' }).then(r => r.json())
@@ -401,6 +407,21 @@ export default function ProductionContent() {
     } catch { setError('The factory name did not save. Try again.'); }
   }
 
+  useEffect(() => {
+    if (!canManage || legacyProd !== '' || legacyImported !== '' || status !== 'ok' || inv.length === 0 || legacyProdSent.current) return;
+    legacyProdSent.current = true;
+    const lines = LEGACY_ORDERS.filter(l => l.stage !== 'ordered' && l.qty > 0).map(l => {
+      const m = l.isNew ? null : matchLegacy(l, inv);
+      return { product: m ? m.product : l.family, variant: m ? m.variant : l.option, qty: l.qty, stage: l.stage };
+    });
+    fetch('/api/production', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ importLegacy: lines, legacyPart: 'production' }) })
+      .then(async res => {
+        if (res.ok) { setLegacyProd(todayPst()); setLegacyProdNote(`${lines.length} orders that were already in production or shipped on the old sheets (${lines.reduce((s, l) => s + l.qty, 0).toLocaleString()} units) were moved into In production & shipping. Mark any that already arrived as received.`); loadReorders(); }
+        else if (res.status === 409) setLegacyProd(todayPst());
+      }).catch(() => { legacyProdSent.current = false; });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canManage, legacyProd, legacyImported, status, inv]);
+
   async function postCustom(body: object): Promise<boolean> {
     try {
       const res = await fetch('/api/production', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -562,7 +583,13 @@ export default function ProductionContent() {
       )}
 
       {canManage && legacyImported === '' && status === 'ok' && (
-        <LegacyImport inv={inv} onDone={() => { setLegacyImported(todayPst()); loadReorders(); }} />
+        <LegacyImport inv={inv} skipProduction={!!legacyProd} onDone={() => { setLegacyImported(todayPst()); loadReorders(); }} />
+      )}
+      {legacyProdNote && (
+        <p role="status" className="mb-4 bg-green-50 border border-green-200 rounded-xl px-4 py-2.5 text-sm text-green-900 flex items-start gap-2">
+          <span className="flex-1">{legacyProdNote}</span>
+          <button type="button" onClick={() => setLegacyProdNote('')} className="font-bold px-1" aria-label="Dismiss">✕</button>
+        </p>
       )}
       {/* ── The four steps ── */}
       <div role="tablist" aria-label="Production steps" className={`grid grid-cols-2 ${TABS.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-2 ${canManage ? 'mb-2' : 'mb-5'}`}>
