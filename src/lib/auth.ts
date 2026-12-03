@@ -1,6 +1,8 @@
 import type { NextAuthOptions } from 'next-auth';
 import Google from 'next-auth/providers/google';
+import Credentials from 'next-auth/providers/credentials';
 import { roleFor } from '@/src/lib/users';
+import { verifyPassword } from '@/src/lib/passwordLogin';
 
 import type { Role } from '@/src/lib/access';
 export type { Role };
@@ -31,6 +33,21 @@ export const authOptions: NextAuthOptions = {
       // Always show Google's account chooser so people can pick which account
       // to sign in with, instead of being forced into the currently-active one.
       authorization: { params: { prompt: 'select_account' } },
+    }),
+    // Email + password, for the factory only: Google is blocked in China. An
+    // admin sets the password in Team & Access. Every other role uses Google.
+    Credentials({
+      id: 'password',
+      name: 'Email and password',
+      credentials: { email: { label: 'Email', type: 'email' }, password: { label: 'Password', type: 'password' } },
+      async authorize(creds) {
+        const email = (creds?.email || '').toLowerCase().trim();
+        const password = creds?.password || '';
+        if (!email || !password) return null;
+        if ((await roleFor(email)) !== 'factory') return null;
+        if (!(await verifyPassword(email, password))) return null;
+        return { id: email, email };
+      },
     }),
   ],
   // 30-day sessions so devices stay signed in. Safe because the jwt callback

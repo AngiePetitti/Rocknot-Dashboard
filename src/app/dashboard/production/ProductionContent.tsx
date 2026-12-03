@@ -69,6 +69,9 @@ interface Group {
   daysLeft: number; // days of stock on the length closest to running out (0 = sold out; Infinity = nothing selling)
 }
 
+interface CustomItem { id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; addedBy: string; addedAt: string }
+interface CustomDraft { id?: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: string }[] }
+
 function Picker<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { v: T; l: string }[]; onChange: (v: T) => void }) {
   return (
     <label className="flex items-center gap-1.5 text-xs text-gray-500">
@@ -97,6 +100,10 @@ export default function ProductionContent() {
   const [seasonDate, setSeasonDate] = useState('');
   const [seasonNote, setSeasonNote] = useState('');
   const [error, setError] = useState('');
+  // New arrivals and samples: not in Shopify yet, so they are added by hand.
+  const [custom, setCustom] = useState<CustomItem[]>([]);
+  const [customForm, setCustomForm] = useState<CustomDraft | null>(null);
+  const [customBusy, setCustomBusy] = useState('');
   // Show Chinese beside the English across the whole board (remembered per browser).
   const [zh, setZh] = useState(false);
   useEffect(() => { try { setZh(window.localStorage.getItem('pb_zh') === '1'); } catch { /* private mode */ } }, []);
@@ -150,7 +157,7 @@ export default function ProductionContent() {
   useEffect(() => {
     loadReorders();
     fetch('/api/production', { cache: 'no-store' }).then(r => r.json())
-      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath);
+      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom);
         const plan = d?.canPlan !== false; setCanPlan(plan); setCanManage(Boolean(d?.canManage)); setPlanners(Array.isArray(d?.planners) ? d.planners : []); })
       .catch(() => {});
     fetch('/api/discontinued', { cache: 'no-store' }).then(r => r.json())
@@ -362,6 +369,47 @@ export default function ProductionContent() {
     } catch { setError('The factory name did not save. Try again.'); }
   }
 
+  async function postCustom(body: object): Promise<boolean> {
+    try {
+      const res = await fetch('/api/production', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { setError(d?.error || 'That did not save. Try again.'); return false; }
+      if (Array.isArray(d?.custom)) setCustom(d.custom);
+      return true;
+    } catch { setError('That did not save. Check your connection and try again.'); return false; }
+  }
+  async function saveCustom() {
+    if (!customForm) return;
+    const lines = customForm.lines.map(l => ({ option: l.option.trim(), qty: Math.max(0, Math.round(Number(l.qty) || 0)) })).filter(l => l.qty > 0);
+    if (!customForm.name.trim() || lines.length === 0) { setError('Add a name and at least one quantity.'); return; }
+    setCustomBusy('form'); setError('');
+    if (await postCustom({ custom: { id: customForm.id, kind: customForm.kind, name: customForm.name, note: customForm.note, lines } })) setCustomForm(null);
+    setCustomBusy('');
+  }
+  async function removeCustom(c: CustomItem) {
+    if (!window.confirm(`Remove "${c.name}" from the list?`)) return;
+    setCustomBusy(c.id); setError('');
+    await postCustom({ removeCustom: c.id });
+    setCustomBusy('');
+  }
+  // Sends it into the same approval → factory flow as a normal reorder.
+  async function sendCustom(c: CustomItem) {
+    setCustomBusy(c.id); setError('');
+    try {
+      const product = `[${c.kind === 'sample' ? 'Sample 样品' : 'New 新品'}] ${c.name}${c.note ? ` · ${c.note}` : ''}`;
+      const res = await fetch('/api/reorders', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lines: c.lines.map(l => ({ product, variant: l.option, qty: l.qty })), orderedDate: todayPst(), eta: plusDays(30) }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { setError(d?.error || 'Could not send it for approval. Try again.'); return; }
+      if (Array.isArray(d?.reorders)) setReorders(prev => [...prev, ...d.reorders]);
+      await postCustom({ removeCustom: c.id });
+      loadReorders();
+    } catch { setError('Could not send it for approval. Check your connection and try again.'); }
+    finally { setCustomBusy(''); }
+  }
+
   // until = a date saves the product for that season; '' brings it back.
   async function saveSeason(productKey: string, until: string, note: string) {
     setSeasonForm(null);
@@ -439,7 +487,7 @@ export default function ProductionContent() {
   }
 
   const ALL_TABS = [
-    { key: 'need' as const,    step: 1, label: t('Needs ordering', '需要下单'),         count: nowCount },
+    { key: 'need' as const,    step: 1, label: t('Needs ordering', '需要下单'),         count: nowCount + custom.length },
     { key: 'approve' as const, step: 2, label: t('To approve', '待批准'),             count: pendingRuns.length },
     { key: 'factory' as const, step: 3, label: t('Factory queue', '工厂待开工'),            count: queueCount },
     { key: 'making' as const,  step: 4, label: t('In production & shipping', '生产与发货'), count: makingCount },
@@ -666,6 +714,89 @@ export default function ProductionContent() {
             </div>
           </div>
         </div>
+
+        {/* New arrivals and samples: not in Shopify, so they are typed in here. */}
+        <fieldset disabled={viewOnly} className={`min-w-0 mb-4 bg-white border border-gray-200 rounded-2xl px-4 py-3 ${viewOnly ? 'opacity-80' : ''}`}>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold text-gray-900">{t('New arrivals and samples', '新品和样品')}{custom.length > 0 && <span className="ml-2 text-xs font-bold rounded-full px-1.5 py-0.5 bg-violet-100 text-violet-700">{custom.length}</span>}</h3>
+              <p className="text-xs text-gray-500">{t('For things that are not in Shopify yet. Add them here, then send them for approval like any other order.', '用于尚未上架 Shopify 的产品。在此添加，然后像其他订单一样提交审批。')}</p>
+            </div>
+            {!customForm && !viewOnly && (
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setCustomForm({ kind: 'new', name: '', note: '', lines: [{ option: '', qty: '' }] })} className="text-sm font-semibold px-3 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white">+ {t('New arrival', '新品')}</button>
+                <button type="button" onClick={() => setCustomForm({ kind: 'sample', name: '', note: '', lines: [{ option: '', qty: '' }] })} className="text-sm font-semibold px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50">+ {t('Sample', '样品')}</button>
+              </div>
+            )}
+          </div>
+
+          {customForm && (
+            <div className="mt-3 pt-3 border-t border-gray-100 space-y-3" data-custom-form>
+              <div className="flex flex-wrap gap-3">
+                <label className="text-xs font-semibold text-gray-600">{t('Type', '类型')}
+                  <select value={customForm.kind} onChange={e => setCustomForm({ ...customForm, kind: e.target.value as 'new' | 'sample' })} className="mt-1 block text-sm font-normal border border-gray-200 rounded-lg px-2 py-2 bg-white">
+                    <option value="new">{t('New arrival', '新品')}</option>
+                    <option value="sample">{t('Sample', '样品')}</option>
+                  </select>
+                </label>
+                <label className="text-xs font-semibold text-gray-600 flex-1 min-w-[200px]">{t('Product name', '产品名称')}
+                  <input value={customForm.name} onChange={e => setCustomForm({ ...customForm, name: e.target.value })} maxLength={120} placeholder="e.g. Beaded Phone Strap"
+                    className="mt-1 block w-full text-sm font-normal border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-300" />
+                </label>
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-gray-600 mb-1">{t('Colors or options, and how many of each', '颜色或款式，以及各自数量')}</p>
+                <div className="space-y-1.5">
+                  {customForm.lines.map((l, i) => (
+                    <div key={i} className="flex gap-2 items-center">
+                      <input value={l.option} onChange={e => setCustomForm({ ...customForm, lines: customForm.lines.map((x, j) => j === i ? { ...x, option: e.target.value } : x) })} maxLength={80}
+                        aria-label={`Color or option ${i + 1}`} placeholder={t('Color / option (optional)', '颜色／款式（可不填）')}
+                        className="flex-1 min-w-0 text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-300" />
+                      <input type="number" min={1} inputMode="numeric" value={l.qty} onChange={e => setCustomForm({ ...customForm, lines: customForm.lines.map((x, j) => j === i ? { ...x, qty: e.target.value } : x) })}
+                        aria-label={`Quantity ${i + 1}`} placeholder={t('Qty', '数量')}
+                        className="w-24 text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-300" />
+                      {customForm.lines.length > 1 && (
+                        <button type="button" aria-label={`Remove option ${i + 1}`} onClick={() => setCustomForm({ ...customForm, lines: customForm.lines.filter((_, j) => j !== i) })} className="text-gray-400 hover:text-red-600 px-1 text-lg leading-none">×</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <button type="button" onClick={() => setCustomForm({ ...customForm, lines: [...customForm.lines, { option: '', qty: '' }] })} className="mt-1.5 text-xs font-semibold text-violet-700 hover:text-violet-900">+ {t('Add another color or option', '再加一个颜色或款式')}</button>
+              </div>
+              <label className="block text-xs font-semibold text-gray-600">{t('Note for the factory (optional)', '给工厂的备注（可不填）')}
+                <input value={customForm.note} onChange={e => setCustomForm({ ...customForm, note: e.target.value })} maxLength={300} placeholder="e.g. match the gold of Champagne Bubbles"
+                  className="mt-1 block w-full text-sm font-normal border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-300" />
+              </label>
+              <div className="flex gap-2">
+                <button type="button" onClick={saveCustom} disabled={customBusy === 'form'} className="text-sm font-semibold px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{customBusy === 'form' ? t('Saving…', '保存中…') : t('Add to Needs ordering', '加入待下单')}</button>
+                <button type="button" onClick={() => setCustomForm(null)} className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-200 text-gray-700">{t('Cancel', '取消')}</button>
+              </div>
+            </div>
+          )}
+
+          {custom.length > 0 && (
+            <div className="mt-3 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+              {custom.map(c => (
+                <article key={c.id} className="border border-gray-200 rounded-xl p-3 flex flex-col gap-2">
+                  <div className="flex items-start gap-2">
+                    <span className={`shrink-0 text-[11px] font-bold rounded-full px-2 py-0.5 ${c.kind === 'sample' ? 'bg-sky-100 text-sky-800' : 'bg-violet-100 text-violet-700'}`}>{c.kind === 'sample' ? t('Sample', '样品') : t('New arrival', '新品')}</span>
+                    <h4 className="text-sm font-bold text-gray-900 min-w-0 break-words">{c.name}</h4>
+                  </div>
+                  <ul className="text-sm text-gray-700 space-y-0.5">
+                    {c.lines.map((l, i) => <li key={i} className="flex justify-between gap-3"><span className="min-w-0 break-words">{l.option || t('One option', '单一款式')}</span><b className="tabular-nums">{l.qty.toLocaleString()}</b></li>)}
+                  </ul>
+                  {c.note && <p className="text-xs text-gray-500 break-words">{c.note}</p>}
+                  <p className="text-[11px] text-gray-400">{t('Added', '添加于')} {dt(c.addedAt)}{c.addedBy ? ` · ${c.addedBy}` : ''}</p>
+                  <div className="mt-auto flex flex-wrap items-center gap-2">
+                    <button type="button" onClick={() => sendCustom(c)} disabled={customBusy === c.id} className="text-sm font-semibold px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{customBusy === c.id ? t('Sending…', '提交中…') : t('Send for approval', '提交审批')}</button>
+                    <button type="button" onClick={() => setCustomForm({ id: c.id, kind: c.kind, name: c.name, note: c.note, lines: c.lines.map(l => ({ option: l.option, qty: String(l.qty) })) })} className="text-xs font-semibold text-gray-600 hover:text-gray-900">{t('Edit', '修改')}</button>
+                    <button type="button" onClick={() => removeCustom(c)} disabled={customBusy === c.id} className="text-xs text-gray-400 hover:text-red-600">{t('Remove', '删除')}</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </fieldset>
 
         {status === 'ok' && dueCount > 0 && view !== 'now' && !search && (
           <button type="button" onClick={() => setView('now')}
