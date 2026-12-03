@@ -709,6 +709,11 @@ export default function ProductionContent() {
                   <div className="min-w-0 flex-1">
                     <h4 className="text-base font-bold text-gray-900 leading-snug break-words">{g.product}</h4>
                     <p className="text-xs text-gray-400 mt-0.5">{zh && TYPE_ZH[g.category.toLowerCase()] ? `${g.category} ${TYPE_ZH[g.category.toLowerCase()]}` : g.category}</p>
+                    {/* Whole-product totals, to compare with the product's "Sales past 90 days" in Shopify. */}
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      {t('Sold, all options', '全部规格销量')}: <b className="text-gray-700">{g.rows.reduce((n, r) => n + r.unitsSold90d, 0).toLocaleString()}</b> {t('in 90 days', '近90天')}
+                      {g.rows.every(r => typeof r.unitsSold30d === 'number') && <> · <b className="text-gray-700">{g.rows.reduce((n, r) => n + (r.unitsSold30d || 0), 0).toLocaleString()}</b> {t('in 30 days', '近30天')}</>}
+                    </p>
                     {editing ? (
                       <form onSubmit={e => { e.preventDefault(); saveFactoryName(g.key); }} className="flex items-center gap-1.5 mt-1.5">
                         <input autoFocus value={factoryDraft} onChange={e => setFactoryDraft(e.target.value)} onBlur={() => saveFactoryName(g.key)}
