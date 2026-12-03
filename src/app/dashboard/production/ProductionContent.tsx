@@ -63,6 +63,7 @@ interface VariantRow extends InvItem {
 interface Group {
   key: string; product: string; category: string; imageUrl: string;
   rows: VariantRow[]; hasPriority: boolean; hasAddOn: boolean; urgency: number;
+  daysLeft: number; // days of stock on the length closest to running out (0 = sold out; Infinity = nothing selling)
 }
 
 function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { v: T; l: string }[]; onChange: (v: T) => void }) {
@@ -95,6 +96,7 @@ export default function ProductionContent() {
   const [paceMode, setPaceMode] = useState<'30' | '90'>('30');
   const [target, setTarget] = useState<'60' | '90'>('60');
   const [view, setView] = useState<'now' | 'next' | 'all'>('now');
+  const [sort, setSort] = useState<'most' | 'least' | 'name'>('most');
   const [category, setCategory] = useState('all');
   const [search, setSearch] = useState('');
   const [zoom, setZoom] = useState<{ url: string; name: string } | null>(null);
@@ -168,7 +170,7 @@ export default function ProductionContent() {
       const row: VariantRow = { ...i, key, pace, cover, level, incoming, suggested, pinned: isPinned, priority, addOn };
       const gk = clean(i.product);
       let g = byProduct.get(gk);
-      if (!g) { g = { key: gk, product: i.product, category: i.category || 'Other', imageUrl: '', rows: [], hasPriority: false, hasAddOn: false, urgency: 0 }; byProduct.set(gk, g); }
+      if (!g) { g = { key: gk, product: i.product, category: i.category || 'Other', imageUrl: '', rows: [], hasPriority: false, hasAddOn: false, urgency: 0, daysLeft: Infinity }; byProduct.set(gk, g); }
       g.rows.push(row);
       if (!g.imageUrl && i.imageUrl) g.imageUrl = i.imageUrl;
     }
@@ -180,6 +182,10 @@ export default function ProductionContent() {
         || LEVEL[a.level].rank - LEVEL[b.level].rank || b.pace - a.pace);
       g.hasPriority = g.rows.some(r => r.priority);
       g.hasAddOn = g.rows.some(r => r.addOn && r.pace >= 0.15);
+      // How close the product is to running out: its worst length that sells.
+      // A length already covered by an order counts as its real days of stock,
+      // so the order of the list does not jump around as requests are sent.
+      g.daysLeft = g.rows.filter(r => r.pace >= 0.15 || r.pinned).reduce((m, r) => Math.min(m, r.pinned ? -1 : r.cover ?? Infinity), Infinity);
       g.urgency = g.rows.filter(r => r.priority).reduce((s, r) => s + (r.pinned ? 1000 : 0) + r.pace, 0);
     }
     return out.sort((a, b) => b.urgency - a.urgency || a.product.localeCompare(b.product));
@@ -196,8 +202,19 @@ export default function ProductionContent() {
       if (view === 'now') return g.hasPriority;
       if (view === 'next') return !g.hasPriority && g.hasAddOn;
       return true;
-    }).slice(0, search || view !== 'all' ? 400 : 150);
-  }, [groups, view, category, search, factoryNames]);
+    }).sort((a, b) =>
+      sort === 'name' ? a.product.localeCompare(b.product)
+        // Most critical = fewest days of stock left; ties go to the faster seller.
+        : ((a.daysLeft - b.daysLeft) || 0) * (sort === 'least' ? -1 : 1) || b.urgency - a.urgency || a.product.localeCompare(b.product)
+    ).slice(0, search || view !== 'all' ? 400 : 150);
+  }, [groups, view, category, search, factoryNames, sort]);
+  // With "All types" chosen the cards are listed under their product type.
+  const sections = useMemo(() => {
+    if (category !== 'all') return [{ title: '', list: shown }];
+    const m = new Map<string, Group[]>();
+    for (const g of shown) { const l = m.get(g.category); if (l) l.push(g); else m.set(g.category, [g]); }
+    return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([title, list]) => ({ title, list }));
+  }, [shown, category]);
 
   const isOn = (r: VariantRow) => picks[r.key]?.on ?? ((r.priority || r.addOn) && r.suggested > 0);
   const qtyOf = (r: VariantRow) => picks[r.key]?.qty ?? r.suggested;
@@ -478,6 +495,7 @@ export default function ProductionContent() {
           <Segmented label="Sales pace" value={has30 ? paceMode : '90'} onChange={setPaceMode}
             options={has30 ? [{ v: '30', l: 'Last 30 days' }, { v: '90', l: 'Last 90 days' }] : [{ v: '90', l: 'Last 90 days' }]} />
           <Segmented label="Make enough for" value={target} onChange={setTarget} options={[{ v: '60', l: '60 days' }, { v: '90', l: '90 days' }]} />
+          <Segmented label="Sort" value={sort} onChange={setSort} options={[{ v: 'most', l: 'Most critical' }, { v: 'least', l: 'Least critical' }, { v: 'name', l: 'A to Z' }]} />
         </div>
 
         <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -514,8 +532,16 @@ export default function ProductionContent() {
           </p>
         )}
 
+        {sections.map(sec => (
+        <div key={sec.title || 'one'} className="mb-6">
+        {sec.title && (
+          <h3 className="flex items-center gap-2 text-sm font-bold text-gray-900 uppercase tracking-wide mb-2.5 pb-1.5 border-b border-gray-200">
+            {sec.title}
+            <span className="text-xs font-semibold normal-case tracking-normal text-gray-500">{sec.list.length} {sec.list.length === 1 ? 'product' : 'products'}</span>
+          </h3>
+        )}
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-          {shown.map(g => {
+          {sec.list.map(g => {
             const fname = factoryNames[g.key];
             const selected = g.rows.filter(r => isOn(r) && qtyOf(r) > 0);
             const units = selected.reduce((s, r) => s + qtyOf(r), 0);
@@ -525,7 +551,7 @@ export default function ProductionContent() {
                 <div className="flex gap-3.5">
                   <Photo url={g.imageUrl} name={g.product} size={88} onOpen={() => setZoom({ url: g.imageUrl, name: g.product })} />
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-base font-bold text-gray-900 leading-snug break-words">{g.product}</h3>
+                    <h4 className="text-base font-bold text-gray-900 leading-snug break-words">{g.product}</h4>
                     <p className="text-xs text-gray-400 mt-0.5">{g.category}</p>
                     {editing ? (
                       <form onSubmit={e => { e.preventDefault(); saveFactoryName(g.key); }} className="flex items-center gap-1.5 mt-1.5">
@@ -609,6 +635,8 @@ export default function ProductionContent() {
             );
           })}
         </div>
+        </div>
+        ))}
         {status === 'ok' && (
           <p className="text-xs text-gray-400 mt-4">
             Priority = sold out or under 15 days of stock on a length that sells at least 5 a month, or anything starred. Same run = another length of the same product with 45 days or less.
