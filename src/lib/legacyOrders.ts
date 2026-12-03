@@ -22,6 +22,8 @@ export interface LegacyLine {
   /** Not in Shopify yet: carried over as a new arrival under the sheet's name. */
   isNew?: boolean;
   note?: string;
+  /** The sheet said "Prepared material": the factory has started, so it sits in In production. */
+  prepared?: boolean;
 }
 
 type Row = [string, number | `${number}b`, string?];
@@ -35,6 +37,9 @@ function block(src: LegacyLine['src'], family: string, stage: LegacyStage, rows:
     : { src, family, option, qty: 0, boxes: parseInt(q, 10), stage, note, ...(isNew ? { isNew } : {}) });
 }
 
+/** Sheet status "Prepared material" → In production. */
+const prepared = (lines: LegacyLine[]): LegacyLine[] => lines.map(l => ({ ...l, stage: 'production' as const, prepared: true }));
+
 const sizes = (color: string, list: [string, number][]): Row[] => list.map(([size, q]) => [`${color} ${size}`.trim(), q]);
 
 export const LEGACY_ORDERS: LegacyLine[] = [
@@ -43,20 +48,20 @@ export const LEGACY_ORDERS: LegacyLine[] = [
     ['Crystal 46" / Gold', 100, 'Sheet: 250 ordered, 100 confirmed'], ['Crystal 50" / Gold', 100, 'Sheet: 200 ordered, 100 confirmed'],
     ['Crystal 56" / Gold', 100, 'Sheet: 150 ordered, 100 confirmed'], ['Crystal 14" Wristlet / Gold', 100],
   ]),
-  ...block('R', 'CHAIN Strap', o, [['Confetti 30"', 150], ['Confetti 46"', 75]]),
+  ...prepared(block('R', 'CHAIN Strap', o, [['Confetti 30"', 150], ['Confetti 46"', 75]])),
   ...block('R', 'ETERNITY Strap', o, [['Confetti', 250]]),
-  ...block('R', 'SPIRAL Strap', o, [
+  ...prepared(block('R', 'SPIRAL Strap', o, [
     ['Champagne Bubbles 46"', 120], ['Crystal 56"', 59, 'Sheet also has a second Crystal 56" row marked 2 box'],
     ['Crystal 30"', '2b'], ['Crystal 40"', '2b'], ['Crystal 46"', '2b'], ['Crystal 50"', '2b'], ['Jet 46"', '2b'], ['Confetti 46"', '2b'],
-  ]),
-  ...block('R', 'PETITE CROWN Strap', o, [
-    ['Crystal 46"', 70], ['Gunmetal 46"', 50], ['Jet Black 46"', 50], ['Jet Black 50"', 50], ['Denim Diamond 50"', 50], ['Denim Diamond 46"', 50],
-    ['Confetti 46"', 75], ['Rose Gold 30"', 50], ['Ruby Red 46"', 50], ['Teal 30"', 50], ['Teal 46"', 50],
-  ]),
-  ...block('R', 'MAGNUM CROWN Strap', o, [['Champagne Bubbles 30"', 50]]),
-  ...block('R', 'TWIN Strap', o, [['Crystal 46"', 40]]),
-  ...block('R', 'LACE Strap', o, [['Crystal 30"', 50], ['Amber 30"', 40], ['Jet 30"', 50], ['Confetti 30"', 50], ['Antique Gold 30"', 50], ['Champagne Bubbles 46"', 50]]),
-  ...block('R', 'SWING Strap', o, [['Confetti', 50]]),
+  ])),
+  ...prepared(block('R', 'PETITE CROWN Strap', o, [
+    ['Crystal 46"', 70], ['Gunmetal 46"', 50], ['Jet Black 46"', 50], ['Jet Black 50"', 50], ['Denim Diamond 50"', 50], ['Denim Diamond 46"', 50], ['Confetti 46"', 75],
+  ])),
+  ...block('R', 'PETITE CROWN Strap', o, [['Rose Gold 30"', 50], ['Ruby Red 46"', 50], ['Teal 30"', 50], ['Teal 46"', 50]]),
+  ...prepared(block('R', 'MAGNUM CROWN Strap', o, [['Champagne Bubbles 30"', 50]])),
+  ...prepared(block('R', 'TWIN Strap', o, [['Crystal 46"', 40]])),
+  ...prepared(block('R', 'LACE Strap', o, [['Crystal 30"', 50], ['Amber 30"', 40], ['Jet 30"', 50], ['Confetti 30"', 50], ['Antique Gold 30"', 50], ['Champagne Bubbles 46"', 50]])),
+  ...prepared(block('R', 'SWING Strap', o, [['Confetti', 50]])),
   ...block('R', 'EDGE Strap', o, [['Gunmetal Camo 30"', 50], ['Gunmetal Camo 36"', 75], ['Gunmetal Camo 46"', 50], ['Gunmetal Camo 50"', 50]]),
   ...block('R', 'Eden 2-in-1 Clutch', o, [['Confetti 30"', 75, 'Sheet said "ordered"']]),
   ...block('R', 'THE TRANSFORMER', o, [['Champagne Bubbles', 80, 'Sheet said "ordered"']]),
@@ -86,7 +91,7 @@ export const LEGACY_ORDERS: LegacyLine[] = [
   ...block('N', 'Hezi Leather Shoulder Bag', o, [['Espresso, Chocolate strap', 40, 'Sheet said "ordered"']]),
   ...block('N', 'ORI Hobo Bag', o, [['Chocolate Suede, Chocolate strap', 60, 'Sheet said "ordered"']]),
   ...block('N', 'RO Sling Bag', o, [['Black', 140, 'Sheet said "ordered"']]),
-  ...block('N', 'ZOE Tassel Belt', o, [['Crystal', 100], ['Champagne Bubbles', 50], ['Gunmetal', 100]]),
+  ...prepared(block('N', 'ZOE Tassel Belt', o, [['Crystal', 100], ['Champagne Bubbles', 50], ['Gunmetal', 100]])),
   ...block('N', 'Hoodie Black', o, [
     ['Small', 650, 'October order'], ['Medium', 500, 'October order'], ['Large', 250, 'October order'], ['Extra Large', 250, 'October order'],
     ['Small', 480, 'New order ("ordered")'], ['Medium', 480, 'New order ("ordered")'], ['Large', 410, 'New order ("ordered")'],
@@ -95,15 +100,15 @@ export const LEGACY_ORDERS: LegacyLine[] = [
     ['Small', 250, 'October order'], ['Medium', 250, 'October order'], ['Large', 100, 'October order'], ['Extra Large', 100, 'October order'],
     ['Small', 440, 'New order ("ordered")'], ['Medium', 350, 'New order ("ordered")'], ['Large', 170, 'New order ("ordered")'],
   ]),
-  ...block('N', 'TASSEL Statement Strings Set', o, [['Crystal', 500], ['Champagne Bubbles', 500], ['Black', 400], ['Gunmetal', 500], ['Antique Gold', 250], ['Rose Gold', 200]]),
-  ...block('N', 'SWING Statement Strings Set', o, [
+  ...prepared(block('N', 'TASSEL Statement Strings Set', o, [['Crystal', 500], ['Champagne Bubbles', 500], ['Black', 400], ['Gunmetal', 500], ['Antique Gold', 250], ['Rose Gold', 200]])),
+  ...prepared(block('N', 'SWING Statement Strings Set', o, [
     ['Crystal', 500], ['Cobalt', 500], ['Champagne Bubbles', 500], ['Antique Gold', 500], ['Emerald', 400], ['Scarlet', 300], ['Gunmetal', 200],
     ['Denim Diamond', 200], ['Ruby Red', 200], ['Yellow', 100], ['Orange', 100], ['Amethyst', 50], ['Teal', 50],
-  ]),
-  ...block('N', 'LOOP Statement Strings Set', o, [
+  ])),
+  ...prepared(block('N', 'LOOP Statement Strings Set', o, [
     ['Crystal', 500], ['Scarlet', 200], ['Cobalt', 200], ['Pink Sugar', 200], ['Black', 200], ['Gunmetal', 200], ['Ruby Red', 150], ['Amethyst', 100],
     ['Antique Gold', 100], ['Emerald', 100], ['Yellow', 50], ['Midnight', 80], ['Denim Diamond', 50], ['Orange', 50], ['Teal', 50], ['Champagne Bubbles', 100],
-  ]),
+  ])),
 
   // ── BFCM restock sheet (only what is not already on the Reorder Plan) ──
   ...block('B', '6in Extender Chain', o, [['Gunmetal', 500]]),
@@ -116,10 +121,10 @@ export const LEGACY_ORDERS: LegacyLine[] = [
   ...block('B', 'ETERNITY Strap', o, [['Midnight', '2b']]),
 
   // ── ORLY ORDER tab: new 2027 styles the factory already has ──
-  ...block('O', 'EDGE Strap', o, [
-    ...sizes('Crystal / Black Leather', [['20"', 200], ['36"', 250], ['46"', 250], ['50"', 150]]),
+  ...block('O', 'EDGE Strap', o, sizes('Crystal / Black Leather', [['20"', 200], ['36"', 250], ['46"', 250], ['50"', 150]]), true),
+  ...prepared(block('O', 'EDGE Strap', o, [
     ...sizes('Chocolate / Brown Leather', [['20"', 200], ['36"', 250], ['46"', 250], ['50"', 150]]).map(r => [r[0], r[1], 'New Arrivals tab says 200 / 200 / 100 for 36" / 46" / 50"'] as Row),
-  ], true),
+  ], true)),
   ...block('O', 'Chain Top', o, sizes('Champagne / Black Satin', [['S', 100], ['M', 100], ['L', 100], ['XL', 50]]), true),
   ...block('O', 'SWING Strap', o, [['LCT AB', 300]], true),
   ...block('O', 'MAGNUM CROWN Strap', o, sizes('LCT AB', [['30"', 250], ['46"', 250], ['50"', 150]]), true),

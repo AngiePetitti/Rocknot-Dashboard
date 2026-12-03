@@ -37,7 +37,7 @@ export default function LegacyImport({ inv, onDone, skipProduction }: { inv: Inv
     const [prod, variant] = known ? target.split(' | ') : [l.isNew ? `[New 新品] ${l.family}` : l.family, l.option];
     const needsCheck = on && (qty <= 0 || (!l.isNew && !known) || !!l.note);
     return { i, l, sheetName, target, known, qty, on, stage: e.stage ?? l.stage, product: prod, variant: variant || '', needsCheck };
-  }).filter(r => !(skipProduction && r.l.stage !== 'ordered')); // in production and shipped were moved over already
+  }).filter(r => !(skipProduction && r.l.stage !== 'ordered' && r.l.qty > 0)); // already moved into In production; box orders stay here until the box size is known
   const chosen = rows.filter(r => r.on && r.qty > 0);
   const units = chosen.reduce((s, r) => s + r.qty, 0);
   const unmatched = rows.filter(r => r.on && !r.l.isNew && !r.known).length;
