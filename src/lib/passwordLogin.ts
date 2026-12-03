@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync, timingSafeEqual } from 'crypto';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 import { getKV, getKVStrict, setKV } from '@/src/lib/chatStore';
 
 // Email + password sign-in for people who cannot use Google (the factory in
@@ -45,4 +45,28 @@ export async function verifyPassword(email: string, password: string): Promise<b
     else if (n) await setKV(failKey(email), '');
   } catch { /* counting is best-effort */ }
   return ok;
+}
+
+// ── Let someone choose their own password ──
+// An admin creates a one-time link (valid 7 days) and sends it to the person.
+// Only a hash of the link's secret is stored, and it stops working once used.
+const setupKey = (email: string) => `login_setup_${email.toLowerCase().trim()}`;
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const SETUP_MS = 7 * 24 * 60 * 60 * 1000;
+
+export async function createSetupToken(email: string): Promise<string> {
+  const token = randomBytes(24).toString('hex');
+  await setKV(setupKey(email), `${sha(token)}|${Date.now() + SETUP_MS}`);
+  return token;
+}
+
+/** Sets the password if the link's secret is right and not expired, then retires the link. */
+export async function usePasswordSetup(email: string, token: string, password: string): Promise<boolean> {
+  const [hash, until] = ((await getKVStrict(setupKey(email))) || '').split('|');
+  if (!hash || !token || Date.now() > Number(until)) return false;
+  const a = Buffer.from(hash, 'hex'); const b = Buffer.from(sha(token), 'hex');
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
+  await setPassword(email, password);
+  await setKV(setupKey(email), '');
+  return true;
 }

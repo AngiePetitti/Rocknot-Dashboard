@@ -50,6 +50,20 @@ export default function AdminUsers({ currentEmail }: { currentEmail: string }) {
     if (pw && pw.length < 8) { setError('Password must be at least 8 characters'); return; }
     apply(() => fetch(`/api/admin/users/${encodeURIComponent(u.email)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) }));
   };
+  // A one-time link the factory user opens to choose their own password.
+  const [setupLink, setSetupLink] = useState<{ email: string; url: string } | null>(null);
+  const makeSetupLink = async (u: ListedUser) => {
+    setBusy(true); setError(null);
+    try {
+      const r = await fetch(`/api/admin/users/${encodeURIComponent(u.email)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ setupLink: true }) });
+      const d = await r.json();
+      if (!r.ok) { setError(d.error || 'Could not create the link'); return; }
+      const url = `${window.location.origin}${d.setupPath}`;
+      setSetupLink({ email: u.email, url });
+      try { await navigator.clipboard.writeText(url); } catch { /* shown below to copy by hand */ }
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  };
   const remove = (email: string) => {
     if (!confirm(`Remove ${email}? They'll lose access on their next sign-in.`)) return;
     apply(() => fetch(`/api/admin/users/${encodeURIComponent(email)}`, { method: 'DELETE' }));
@@ -105,12 +119,24 @@ export default function AdminUsers({ currentEmail }: { currentEmail: string }) {
                       <option value="factory">{ROLE_LABELS.factory}</option>
                       <option value="admin">Admin</option>
                     </select>
+                    {u.role === 'factory' && <button onClick={() => makeSetupLink(u)} disabled={busy} className="text-xs text-violet-700 hover:text-violet-900 font-semibold whitespace-nowrap">Link to choose own password</button>}
                     {u.role === 'factory' && <button onClick={() => setPassword(u)} disabled={busy} className="text-xs text-violet-700 hover:text-violet-900 font-semibold whitespace-nowrap">{u.hasPassword ? 'Change password' : 'Set password'}</button>}
                     <button onClick={() => remove(u.email)} disabled={busy} className="text-xs text-red-500 hover:text-red-700 font-medium">Remove</button>
                   </>
                 )}
               </div>
             ))}
+          </div>
+        )}
+        {setupLink && (
+          <div className="mt-3 bg-violet-50 border border-violet-200 rounded-xl px-3 py-2.5 text-xs text-violet-900">
+            <p className="font-semibold">Send this link to {setupLink.email}. They open it and choose their own password.</p>
+            <code className="block mt-1.5 bg-white border border-violet-200 rounded-lg px-2 py-1.5 break-all text-gray-700">{setupLink.url}</code>
+            <p className="mt-1.5">It works once and expires in 7 days. Anyone who has the link can set the password, so send it only to them. Making a new link cancels this one.</p>
+            <div className="mt-1.5 flex gap-3">
+              <button type="button" onClick={() => { try { navigator.clipboard.writeText(setupLink.url); } catch { /* copy by hand */ } }} className="font-semibold underline">Copy again</button>
+              <button type="button" onClick={() => setSetupLink(null)} className="font-semibold underline">Done</button>
+            </div>
           </div>
         )}
         <p className="text-[11px] text-gray-400 mt-3">Changes take effect the next time that person signs in (sessions last up to 8 hours). Any admin can add people, change roles and remove people. The agency owner accounts are permanent and can&apos;t be changed or removed by anyone.</p>
