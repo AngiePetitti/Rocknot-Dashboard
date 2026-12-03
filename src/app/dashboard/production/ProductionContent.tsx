@@ -66,19 +66,15 @@ interface Group {
   daysLeft: number; // days of stock on the length closest to running out (0 = sold out; Infinity = nothing selling)
 }
 
-function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { v: T; l: string }[]; onChange: (v: T) => void }) {
+function Picker<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { v: T; l: string }[]; onChange: (v: T) => void }) {
   return (
-    <div className="flex items-center gap-2">
-      <span className="text-xs text-gray-500">{label}</span>
-      <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5">
-        {options.map(o => (
-          <button key={o.v} type="button" onClick={() => onChange(o.v)}
-            className={`text-xs font-semibold px-2.5 py-1 rounded-md ${value === o.v ? 'bg-violet-600 text-white' : 'text-gray-500 hover:text-gray-800'}`}>
-            {o.l}
-          </button>
-        ))}
-      </div>
-    </div>
+    <label className="flex items-center gap-1.5 text-xs text-gray-500">
+      {label}
+      <select value={value} onChange={e => onChange(e.target.value as T)}
+        className="text-xs font-semibold text-gray-800 bg-gray-50 border border-gray-200 rounded-md pl-2 pr-6 py-1 focus:outline-none focus:border-gray-400">
+        {options.map(o => <option key={o.v} value={o.v}>{o.l}</option>)}
+      </select>
+    </label>
   );
 }
 
@@ -565,35 +561,44 @@ export default function ProductionContent() {
       {/* ── Step 1: what the selling pace says to make ── */}
       {tab === 'need' && (
       <section aria-label="Products that need ordering">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-3">
-          <h2 className="sr-only">Needs ordering</h2>
-          <Segmented label="Sales pace" value={has30 ? paceMode : '90'} onChange={setPaceMode}
-            options={has30 ? [{ v: '30', l: 'Last 30 days' }, { v: '90', l: 'Last 90 days' }] : [{ v: '90', l: 'Last 90 days' }]} />
-          <Segmented label="Make enough for" value={target} onChange={setTarget} options={[{ v: '60', l: '60 days' }, { v: '90', l: '90 days' }]} />
-          <Segmented label="Sort" value={sort} onChange={setSort} options={[{ v: 'most', l: 'Most critical' }, { v: 'least', l: 'Least critical' }, { v: 'name', l: 'A to Z' }]} />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 mb-3">
-          {([['now', `Make now (${nowCount})`], ['next', `Running low (${nextCount})`], ['all', 'All products'], ['later', `Saved for later (${laterCount})`]] as const).map(([v, l]) => (
-            <button key={v} type="button" onClick={() => { setView(v); setSearch(''); }}
-              className={`text-sm font-semibold px-3.5 py-2 rounded-full border ${view === v && !search ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
-              {l}
-            </button>
-          ))}
-          <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search product or factory name"
-            aria-label="Search product or factory name"
-            className="flex-1 min-w-[180px] text-sm border border-gray-200 rounded-full px-4 py-2 focus:outline-none focus:border-gray-500" />
-        </div>
-        {categories.length > 1 && (
-          <div className="flex gap-1.5 flex-wrap mb-4">
-            {['all', ...categories].map(c => (
-              <button key={c} type="button" onClick={() => setCategory(c)}
-                className={`text-xs px-2.5 py-1 rounded-full border ${category === c ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}>
-                {c === 'all' ? 'All types' : c}
-              </button>
-            ))}
+        <h2 className="sr-only">Needs ordering</h2>
+        {/* One toolbar: which list (the only coloured part), then filters and settings in quiet grey. */}
+        <div className="bg-white border border-gray-200 rounded-2xl mb-4">
+          <div className="flex flex-wrap items-center gap-x-1 gap-y-2 px-2 pt-1 border-b border-gray-100">
+            {([['now', 'Make now', nowCount, 'bg-orange-100 text-orange-700'], ['next', 'Running low', nextCount, 'bg-amber-100 text-amber-800'],
+              ['all', 'All products', null, ''], ['later', 'Saved for later', laterCount, 'bg-sky-100 text-sky-800']] as const).map(([v, l, n, chip]) => {
+              const active = view === v && !search;
+              return (
+                <button key={v} type="button" onClick={() => { setView(v); setSearch(''); }} aria-pressed={active}
+                  className={`flex items-center gap-1.5 text-sm px-3 py-2.5 -mb-px border-b-2 ${active ? 'border-violet-600 text-gray-900 font-bold' : 'border-transparent text-gray-500 font-medium hover:text-gray-800'}`}>
+                  {l}
+                  {n !== null && <span className={`text-xs font-bold rounded-full px-1.5 py-0.5 ${n > 0 ? chip : 'bg-gray-100 text-gray-400'}`}>{n}</span>}
+                </button>
+              );
+            })}
+            <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search product or factory name"
+              aria-label="Search product or factory name"
+              className="ml-auto flex-1 min-w-[180px] max-w-sm text-sm bg-gray-50 border border-gray-200 rounded-lg px-3 py-1.5 mb-1.5 focus:outline-none focus:border-gray-400 focus:bg-white" />
           </div>
-        )}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
+            {categories.length > 1 && (
+              <div className="flex gap-1 flex-wrap">
+                {['all', ...categories].map(c => (
+                  <button key={c} type="button" onClick={() => setCategory(c)} aria-pressed={category === c}
+                    className={`text-xs px-2.5 py-1 rounded-md ${category === c ? 'bg-gray-800 text-white font-semibold' : 'text-gray-600 hover:bg-gray-100'}`}>
+                    {c === 'all' ? 'All types' : c}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Picker label="Pace" value={has30 ? paceMode : '90'} onChange={setPaceMode}
+                options={has30 ? [{ v: '30', l: 'Last 30 days' }, { v: '90', l: 'Last 90 days' }] : [{ v: '90', l: 'Last 90 days' }]} />
+              <Picker label="Make enough for" value={target} onChange={setTarget} options={[{ v: '60', l: '60 days' }, { v: '90', l: '90 days' }]} />
+              <Picker label="Sort" value={sort} onChange={setSort} options={[{ v: 'most', l: 'Most critical' }, { v: 'least', l: 'Least critical' }, { v: 'name', l: 'A to Z' }]} />
+            </div>
+          </div>
+        </div>
 
         {status === 'ok' && dueCount > 0 && view !== 'now' && !search && (
           <button type="button" onClick={() => setView('now')}
