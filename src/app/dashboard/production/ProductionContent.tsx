@@ -216,6 +216,53 @@ export default function ProductionContent() {
     return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([title, list]) => ({ title, list }));
   }, [shown, category]);
 
+  // Healthy lengths nobody ticked fold away so a card is only as tall as the
+  // lengths that need a decision. A card with nothing else shows everything.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const needsLook = (r: VariantRow) => r.priority || r.addOn || r.pinned || r.incoming > 0 || (r.level !== 'ok' && r.level !== 'idle') || picks[r.key]?.on === true;
+  const visibleRows = (g: Group) => expanded.has(g.key) || !g.rows.some(needsLook) ? g.rows : g.rows.filter(needsLook);
+  // Two columns on wide screens, each card going to the shorter column, so a
+  // tall card never leaves a hole beside it and the most critical stay on top.
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const on = () => setWide(mq.matches);
+    on(); mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  const splitColumns = (list: Group[]): Group[][] => {
+    if (!wide) return [list];
+    const cols: Group[][] = [[], []];
+    const h = [0, 0];
+    for (const g of list) {
+      const c = h[1] < h[0] ? 1 : 0;
+      cols[c].push(g);
+      h[c] += 230 + visibleRows(g).length * 90 + (visibleRows(g).length < g.rows.length ? 36 : 0);
+    }
+    return cols;
+  };
+
+  // "When does this arrive, and will stock last until then?" for a line on an
+  // open order: sales pace now vs stock on hand vs the order's arrival date.
+  const lineNote = (l: Line): string => {
+    const item = inv.find(i => normKey(i.product, i.variant) === normKey(l.product, l.variant));
+    if (!item) return '';
+    const pace = paceMode === '30' && typeof item.unitsSold30d === 'number' ? item.unitsSold30d / 30 : item.unitsSold90d / 90;
+    if (pace <= 0) return '';
+    // Shipped: the arrival date. In production: a week after it is finished.
+    // Not started: the date it was asked for.
+    const arrival = l.stage === 'shipped' ? l.eta : l.stage === 'production' && l.estCompletion
+      ? new Date(Date.parse(l.estCompletion + 'T12:00:00') + 7 * 86400000).toLocaleDateString('en-CA') : l.eta;
+    if (!arrival) return '';
+    const daysToArrival = Math.round((Date.parse(arrival) - Date.parse(todayPst())) / 86400000);
+    const daysOfStock = Math.max(0, item.currentStock) / pace;
+    if (daysOfStock >= daysToArrival) return '';
+    const name = l.variant || 'This';
+    return item.currentStock <= 0
+      ? `${name}: sold out now, about ${Math.max(0, daysToArrival)} days until this arrives`
+      : `${name}: ${item.currentStock} left, sells out in about ${Math.round(daysOfStock)} days, ${Math.round(daysToArrival - daysOfStock)} days before this arrives`;
+  };
+
   const isOn = (r: VariantRow) => picks[r.key]?.on ?? ((r.priority || r.addOn) && r.suggested > 0);
   const qtyOf = (r: VariantRow) => picks[r.key]?.qty ?? r.suggested;
   const setPick = (key: string, p: { on?: boolean; qty?: number }) => setPicks(prev => ({ ...prev, [key]: { ...prev[key], ...p } }));
@@ -455,7 +502,7 @@ export default function ProductionContent() {
             ) : <p className="text-xs text-gray-500">The link is not available yet. Reload the page.</p>}
           </div>
           <RunStages runs={runs} show={['ordered']} mode="team" imageFor={imageFor} factoryNames={factoryNames}
-            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} />
+            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} />
         </section>
       )}
 
@@ -463,7 +510,7 @@ export default function ProductionContent() {
       {tab === 'making' && (
         <section aria-label="In production and shipping">
           <RunStages runs={runs} show={['production', 'shipped']} mode="team" imageFor={imageFor} factoryNames={factoryNames}
-            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} />
+            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} />
           {receivedRuns.length > 0 && (
             <div className="mt-3">
               <button type="button" onClick={() => setShowReceived(v => !v)} className="text-xs font-semibold text-gray-500 hover:text-gray-800">
@@ -540,8 +587,10 @@ export default function ProductionContent() {
             <span className="text-xs font-semibold normal-case tracking-normal text-gray-500">{sec.list.length} {sec.list.length === 1 ? 'product' : 'products'}</span>
           </h3>
         )}
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-          {sec.list.map(g => {
+        <div className="flex gap-4 items-start">
+          {splitColumns(sec.list).map((colList, ci) => (
+          <div key={ci} className="flex-1 min-w-0 flex flex-col gap-4">
+          {colList.map(g => {
             const fname = factoryNames[g.key];
             const selected = g.rows.filter(r => isOn(r) && qtyOf(r) > 0);
             const units = selected.reduce((s, r) => s + qtyOf(r), 0);
@@ -570,7 +619,7 @@ export default function ProductionContent() {
                 </div>
 
                 <div className="mt-3 flex flex-col divide-y divide-gray-100 border-t border-gray-100">
-                  {g.rows.map(r => {
+                  {visibleRows(g).map(r => {
                     const lv = LEVEL[r.level];
                     const on = isOn(r);
                     const qty = qtyOf(r);
@@ -591,6 +640,7 @@ export default function ProductionContent() {
                               {r.addOn && <span className="text-xs font-semibold rounded-full px-2 py-0.5 bg-gray-100 text-gray-600">Same run</span>}
                               <span className="text-xs font-semibold rounded-full px-2 py-0.5" style={{ background: lv.bg, color: lv.text }}>{lv.label}</span>
                               {r.incoming > 0 && <span className="text-xs font-semibold rounded-full px-2 py-0.5 bg-violet-100 text-violet-700">{r.incoming.toLocaleString()} requested or on order</span>}
+                              {r.incoming > 0 && r.suggested > 0 && <span className="text-xs font-semibold rounded-full px-2 py-0.5 border border-orange-300 text-orange-700">Selling faster: {r.suggested.toLocaleString()} more needed</span>}
                             </span>
                           </span>
                         </label>
@@ -615,6 +665,19 @@ export default function ProductionContent() {
                   })}
                 </div>
 
+                {visibleRows(g).length < g.rows.length && (
+                  <button type="button" onClick={() => setExpanded(prev => new Set(prev).add(g.key))}
+                    className="mt-2 text-xs font-semibold text-violet-700 hover:text-violet-900">
+                    + Show {g.rows.length - visibleRows(g).length} healthy {g.rows.length - visibleRows(g).length === 1 ? 'option' : 'options'}
+                  </button>
+                )}
+                {expanded.has(g.key) && g.rows.some(needsLook) && g.rows.some(r => !needsLook(r)) && (
+                  <button type="button" onClick={() => setExpanded(prev => { const n = new Set(prev); n.delete(g.key); return n; })}
+                    className="mt-2 text-xs font-semibold text-violet-700 hover:text-violet-900">
+                    Hide healthy options
+                  </button>
+                )}
+
                 <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-center gap-x-3 gap-y-2">
                   <p className="text-sm text-gray-700 flex-1 min-w-[150px]">
                     {selected.length > 0
@@ -634,13 +697,15 @@ export default function ProductionContent() {
               </article>
             );
           })}
+          </div>
+          ))}
         </div>
         </div>
         ))}
         {status === 'ok' && (
           <p className="text-xs text-gray-400 mt-4">
             Priority = sold out or under 15 days of stock on a length that sells at least 5 a month, or anything starred. Same run = another length of the same product with 45 days or less.
-            Quantities cover the chosen number of days at the chosen pace, less stock on hand and units already requested or on order, rounded up to the next 10.
+            When a length is already requested or on order, the quantity shown is only the extra needed at today&apos;s pace. Quantities cover the chosen number of days at the chosen pace, less stock on hand and units already requested or on order, rounded up to the next 10.
           </p>
         )}
       </section>

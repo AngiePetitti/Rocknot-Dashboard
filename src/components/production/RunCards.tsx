@@ -106,9 +106,11 @@ interface StagesProps {
   onRemove?: (ids: string[], name: string) => void;
   onZoom: (z: { url: string; name: string }) => void;
   brand?: string;
+  /** Team board only: a warning for a line whose stock will run out before the order arrives. */
+  lineNote?: (l: Line) => string;
 }
 
-export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, onRemove, onZoom, brand }: StagesProps) {
+export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote }: StagesProps) {
   // Which card has its "start" / "ship" form open, and the form's values.
   const [form, setForm] = useState<{ id: string; kind: 'start' | 'ship' } | null>(null);
   const [date, setDate] = useState('');
@@ -192,6 +194,10 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                         </>
                       )}
                     </div>
+
+                    {lineNote && run.lines.map(l => lineNote(l)).filter(Boolean).map(note => (
+                      <p key={note} className="mt-2 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">{note}</p>
+                    ))}
 
                     {open === 'start' && (
                       <form onSubmit={e => { e.preventDefault(); onUpdate(ids, { stage: 'production', estCompletion: date }); setForm(null); }}
