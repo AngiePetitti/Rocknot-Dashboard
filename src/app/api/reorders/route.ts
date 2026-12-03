@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions, authConfigured } from '@/src/lib/auth';
+import { boardAccess } from '@/src/lib/boardAccess';
 import { shipReorders, getReorders, addReorder, addReorders, updateReorder, updateReorders, deleteReorder, isChatStoreConfigured, REORDER_STAGES, ReorderStage, ReorderPatch } from '@/src/lib/chatStore';
 
 export const dynamic = 'force-dynamic';
@@ -37,6 +38,7 @@ export async function POST(req: NextRequest) {
   // It starts as a REQUEST ('pending') — nothing goes to the factory until
   // it is approved.
   if (Array.isArray(body.lines)) {
+    if (!(await boardAccess()).canPlan) return NextResponse.json({ error: 'Only the people who plan production can send orders for approval' }, { status: 403 });
     const lines = body.lines
       .map(l => ({ product: (l.product || '').trim(), variant: (l.variant || '').trim(), qty: Math.max(0, Math.round(Number(l.qty) || 0)) }))
       .filter(l => l.product && l.qty > 0);
@@ -89,6 +91,11 @@ export async function PATCH(req: NextRequest) {
     if (typeof body.shipping === 'string') patch.shipping = body.shipping.trim().slice(0, 300);
     if (body.qtys && typeof body.qtys === 'object') patch.qtys = body.qtys;
     try {
+      // Approving, and sending back to approval, is for the planners only.
+      const touched = body.stage === 'ordered' || body.stage === 'pending' || body.qtys
+        ? (await getReorders()).filter(r => ids.includes(r.id)) : [];
+      const approving = (body.stage === 'ordered' && touched.some(r => r.stage === 'pending')) || body.stage === 'pending' || (body.qtys && touched.some(r => r.stage === 'pending'));
+      if (approving && !(await boardAccess()).canPlan) return NextResponse.json({ error: 'Only the people who plan production can approve orders' }, { status: 403 });
       if (body.stage === 'received') {
         Object.assign(patch, { status: 'received', receivedDate: today });
       } else if (REORDER_STAGES.includes(body.stage as ReorderStage)) {
