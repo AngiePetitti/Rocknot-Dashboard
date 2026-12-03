@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getClient } from '@/src/lib/client';
-import { getReorders, updateReorders, ReorderPatch } from '@/src/lib/chatStore';
+import { getReorders, updateReorders, shipReorders, ReorderPatch } from '@/src/lib/chatStore';
 import { loadDoc } from '@/src/lib/docStore';
 import { isFactoryToken } from '@/src/lib/factoryLink';
 import { fetchProductImages, imageForName } from '@/src/lib/productImages';
@@ -51,7 +51,7 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
 
 export async function PATCH(req: NextRequest, { params }: { params: { token: string } }) {
   if (!(await allowed(params.token))) return NextResponse.json({ error: 'This link is not valid.' }, { status: 404 });
-  let body: { ids?: string[]; stage?: string; estCompletion?: string; shipping?: string; eta?: string };
+  let body: { ids?: string[]; stage?: string; estCompletion?: string; shipping?: string; eta?: string; shipQtys?: Record<string, number> };
   try {
     body = await req.json();
   } catch {
@@ -64,7 +64,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { token: str
 
   const patch: ReorderPatch = {};
   // The factory may move an order between its own three stages only — it
-  // cannot approve, receive, delete or change quantities.
+  // cannot approve, receive, delete or change what was ordered. It can ship
+  // part of an order; the rest stays in production.
   if (body.stage !== undefined) {
     if (body.stage !== 'ordered' && body.stage !== 'production' && body.stage !== 'shipped') {
       return NextResponse.json({ error: 'Unknown stage' }, { status: 400 });
@@ -81,7 +82,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { token: str
     const visible = new Set((await getReorders()).filter(r => r.status === 'open' && r.stage !== 'pending').map(r => r.id));
     const okIds = ids.filter(i => visible.has(i));
     if (okIds.length === 0) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
-    await updateReorders(okIds, patch);
+    if (patch.stage === 'shipped' && body.shipQtys && typeof body.shipQtys === 'object') await shipReorders(okIds, body.shipQtys, patch);
+    else await updateReorders(okIds, patch);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });

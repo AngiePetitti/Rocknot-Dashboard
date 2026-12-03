@@ -22,7 +22,7 @@ export interface Run {
   eta?: string; estCompletion?: string; shipping?: string; stageDate?: string;
 }
 
-export interface RunPatch { stage?: Stage | 'received'; estCompletion?: string; shipping?: string; eta?: string }
+export interface RunPatch { stage?: Stage | 'received'; estCompletion?: string; shipping?: string; eta?: string; /** Units shipping now per line id, when only part of the order ships. */ shipQtys?: Record<string, number> }
 
 // Hand-typed order names never byte-match Shopify's strings (curly quotes,
 // hyphens, "Default Title") — compare on letters and digits only.
@@ -98,7 +98,7 @@ export function Lightbox({ zoom, caption, onClose }: { zoom: { url: string; name
 
 /** A PO number people can say out loud: the last digits of the run id, or the order date. */
 export const poNumber = (run: Run) => {
-  const po = run.lines.find(l => l.po)?.po || '';
+  const po = (run.lines.find(l => l.po)?.po || '').split('~')[0];
   const digits = po.replace(/\D/g, '');
   return digits ? `PO-${digits.slice(-6)}` : `PO-${run.orderedDate.replace(/-/g, '').slice(2)}`;
 };
@@ -214,6 +214,8 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
   const [date, setDate] = useState('');
   const [note, setNote] = useState('');
   const [copied, setCopied] = useState<string | null>(null);
+  // Units going out in this shipment, per line id (ship form on an order in production).
+  const [shipNow, setShipNow] = useState<Record<string, number>>({});
   // Orders being sent to the printer (null = none).
   const [printing, setPrinting] = useState<Run[] | null>(null);
 
@@ -248,8 +250,8 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
               <h3 className={`text-base font-bold ${meta.head}`}>{meta.title}{zh && <span lang="zh-CN" className="ml-2">{meta.zh.title}</span>}</h3>
               {col.length > 0 && (
                 <button type="button" onClick={() => setPrinting(col)}
-                  className="ml-auto text-xs font-semibold px-2.5 py-1 rounded-lg bg-white border border-gray-300 text-gray-700 hover:bg-gray-50">
-                  {t(col.length === 1 ? 'Print PO' : `Print all ${col.length} POs`, col.length === 1 ? '打印订单' : '打印全部订单')}
+                  className="ml-auto whitespace-nowrap text-xs font-semibold px-2.5 py-1 rounded-lg bg-white border border-gray-300 text-gray-700 hover:bg-gray-50">
+                  {zh ? (col.length === 1 ? 'Print 打印' : 'Print all 全部打印') : col.length === 1 ? 'Print PO' : `Print all ${col.length} POs`}
                 </button>
               )}
               <span className={`${col.length > 0 ? '' : 'ml-auto '}text-xs font-bold bg-white/80 rounded-full px-2 py-0.5 text-gray-700`}>{col.length}</span>
@@ -329,8 +331,34 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                       </form>
                     )}
                     {open === 'ship' && (
-                      <form onSubmit={e => { e.preventDefault(); onUpdate(ids, { stage: 'shipped', shipping: note, eta: date }); setForm(null); }}
+                      <form onSubmit={e => {
+                          e.preventDefault();
+                          const part = stage === 'production' && run.lines.some(l => (shipNow[l.id] ?? l.qty) < l.qty);
+                          if (part && !run.lines.some(l => (shipNow[l.id] ?? l.qty) > 0)) return;
+                          onUpdate(ids, { stage: 'shipped', shipping: note, eta: date, ...(part ? { shipQtys: Object.fromEntries(run.lines.map(l => [l.id, shipNow[l.id] ?? l.qty])) } : {}) });
+                          setForm(null);
+                        }}
                         className="mt-2.5 p-2.5 rounded-lg bg-sky-50 border border-sky-200 flex flex-col gap-2">
+                        {stage === 'production' && (
+                          <fieldset className="flex flex-col gap-1.5">
+                            <legend className="text-xs font-semibold text-gray-700 mb-1">{t('Quantity shipping now', '本次发货数量')}</legend>
+                            {run.lines.map(l => (
+                              <label key={l.id} className="flex items-center gap-2 text-sm text-gray-800">
+                                <span className="flex-1 min-w-0 break-words">{l.variant || t('One size', '均码')}</span>
+                                <input type="number" inputMode="numeric" min={0} max={l.qty} value={shipNow[l.id] ?? l.qty}
+                                  onChange={e => setShipNow(prev => ({ ...prev, [l.id]: Math.max(0, Math.min(l.qty, Math.round(Number(e.target.value) || 0))) }))}
+                                  className="w-20 border border-gray-300 rounded-md px-2 py-1.5 text-sm text-right" />
+                                <span className="text-xs text-gray-500 whitespace-nowrap">/ {l.qty.toLocaleString()}</span>
+                              </label>
+                            ))}
+                            {run.lines.some(l => (shipNow[l.id] ?? l.qty) < l.qty) && (
+                              <p className="text-xs text-gray-600">
+                                {t(`${run.lines.reduce((s2, l) => s2 + l.qty - (shipNow[l.id] ?? l.qty), 0).toLocaleString()} units stay in production for a later shipment.`,
+                                  `其余 ${run.lines.reduce((s2, l) => s2 + l.qty - (shipNow[l.id] ?? l.qty), 0).toLocaleString()} 件留在生产中，下次发货。`)}
+                              </p>
+                            )}
+                          </fieldset>
+                        )}
                         <label className="text-xs font-semibold text-gray-700 flex flex-col gap-1">
                           {t('Carrier and tracking number', '物流公司和运单号')}
                           <input type="text" value={note} onChange={e => setNote(e.target.value)} placeholder={t('DHL 1234567890, 4 boxes', '4箱')} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
@@ -353,7 +381,7 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                             className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Start production', '开始生产')}</button>
                         )}
                         {stage === 'production' && (
-                          <button type="button" onClick={() => { setForm({ id: run.id, kind: 'ship' }); setDate(plusDays(7)); setNote(run.shipping || ''); }}
+                          <button type="button" onClick={() => { setForm({ id: run.id, kind: 'ship' }); setDate(plusDays(7)); setNote(run.shipping || ''); setShipNow({}); }}
                             className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Finished — mark shipped', '已完成，标记发货')}</button>
                         )}
                         {stage === 'shipped' && mode === 'team' && (

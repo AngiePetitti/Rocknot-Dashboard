@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions, authConfigured } from '@/src/lib/auth';
-import { getReorders, addReorder, addReorders, updateReorder, updateReorders, deleteReorder, isChatStoreConfigured, REORDER_STAGES, ReorderStage, ReorderPatch } from '@/src/lib/chatStore';
+import { shipReorders, getReorders, addReorder, addReorders, updateReorder, updateReorders, deleteReorder, isChatStoreConfigured, REORDER_STAGES, ReorderStage, ReorderPatch } from '@/src/lib/chatStore';
 
 export const dynamic = 'force-dynamic';
 
@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  let body: { id?: string; ids?: string[]; action?: string; qty?: number; eta?: string; stage?: string; estCompletion?: string; shipping?: string; qtys?: Record<string, number> };
+  let body: { id?: string; ids?: string[]; action?: string; qty?: number; eta?: string; stage?: string; estCompletion?: string; shipping?: string; qtys?: Record<string, number>; shipQtys?: Record<string, number> };
   try {
     body = await req.json();
   } catch {
@@ -107,7 +107,9 @@ export async function PATCH(req: NextRequest) {
       } else if (Object.keys(patch).length === 0) {
         return NextResponse.json({ error: 'Nothing to update' }, { status: 400 });
       }
-      await updateReorders(ids, patch);
+      // Shipping part of an order leaves the rest in production.
+      if (body.stage === 'shipped' && body.shipQtys && typeof body.shipQtys === 'object') await shipReorders(ids, body.shipQtys, patch);
+      else await updateReorders(ids, patch);
       return NextResponse.json({ ok: true });
     } catch (err) {
       return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });

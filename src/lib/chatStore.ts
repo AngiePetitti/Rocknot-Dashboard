@@ -358,7 +358,7 @@ export async function addReorder(r: Omit<Reorder, 'id' | 'status' | 'stage'> & {
 
 export interface ReorderPatch {
   status?: 'open' | 'received'; receivedDate?: string; qty?: number; eta?: string; stage?: ReorderStage; stageDate?: string;
-  estCompletion?: string; shipping?: string; approvedBy?: string;
+  estCompletion?: string; shipping?: string; approvedBy?: string; po?: string;
   /** Per-line quantities (line id → qty), for approving a run with adjusted amounts. */
   qtys?: Record<string, number>;
 }
@@ -379,6 +379,7 @@ export async function updateReorders(ids: string[], patch: ReorderPatch): Promis
     if (patch.receivedDate !== undefined) row[7] = patch.receivedDate;
     if (patch.eta !== undefined) row[8] = patch.eta;
     if (patch.stage) row[9] = patch.stage;
+    if (patch.po !== undefined) row[10] = patch.po;
     if (patch.stageDate !== undefined) row[11] = patch.stageDate;
     if (patch.estCompletion !== undefined) row[12] = patch.estCompletion;
     if (patch.shipping !== undefined) row[13] = patch.shipping;
@@ -393,6 +394,37 @@ export async function updateReorders(ids: string[], patch: ReorderPatch): Promis
     body: JSON.stringify({ valueInputOption: 'RAW', data: updates }),
   });
   return updates.length;
+}
+
+/**
+ * Mark lines shipped, possibly only part of each. shipQtys gives the units
+ * shipping now per line id (missing = the whole line). What is not shipped
+ * stays behind as its own line in production, and the shipped part becomes a
+ * separate shipment (its own run id), so a second shipment later never merges
+ * into the first. With nothing held back this is a plain stage change.
+ */
+export async function shipReorders(ids: string[], shipQtys: Record<string, number> | undefined, patch: ReorderPatch): Promise<void> {
+  const lines = (await getReorders()).filter(r => ids.includes(r.id));
+  if (lines.length === 0) throw new Error('Reorder not found');
+  const now = (l: Reorder) => {
+    const v = shipQtys?.[l.id];
+    return v === undefined || !Number.isFinite(Number(v)) ? l.qty : Math.max(0, Math.min(l.qty, Math.round(Number(v))));
+  };
+  const shipping = lines.filter(l => now(l) > 0);
+  if (shipping.length === 0) throw new Error('Nothing to ship');
+  if (lines.every(l => now(l) === l.qty)) { await updateReorders(ids, patch); return; }
+  // The remainder is written first: if the second write fails the board shows
+  // too much on order, never too little.
+  const rest = shipping.filter(l => now(l) < l.qty).map(l => {
+    const { id: _id, status: _status, ...keep } = l;
+    return { ...keep, qty: l.qty - now(l) };
+  });
+  if (rest.length > 0) await addReorders(rest);
+  const base = (lines[0].po || lines[0].orderedDate).split('~')[0];
+  await updateReorders(shipping.map(l => l.id), {
+    ...patch, po: `${base}~s${Date.now().toString(36)}`,
+    qtys: Object.fromEntries(shipping.map(l => [l.id, now(l)])),
+  });
 }
 
 export async function updateReorder(id: string, patch: ReorderPatch): Promise<void> {

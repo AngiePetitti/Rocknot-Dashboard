@@ -302,8 +302,9 @@ export default function ProductionContent() {
   async function updateRun(ids: string[], patch: RunPatch & { qtys?: Record<string, number> }) {
     const today = todayPst();
     const before = reorders;
-    const { stage, qtys, ...fields } = patch;
-    setReorders(prev => prev.map(r => {
+    const { stage, qtys, shipQtys, ...fields } = patch;
+    // A part shipment splits lines on the server, so the list is reloaded instead of guessed.
+    if (!shipQtys) setReorders(prev => prev.map(r => {
       if (!ids.includes(r.id)) return r;
       const next = { ...r, ...fields, ...(qtys?.[r.id] ? { qty: qtys[r.id] } : {}) };
       if (stage === 'received') return { ...next, status: 'received' as const, receivedDate: today };
@@ -317,6 +318,7 @@ export default function ProductionContent() {
         body: JSON.stringify({ action: 'stage', ids, ...patch }),
       });
       if (!res.ok) throw new Error();
+      if (shipQtys) loadReorders();
     } catch { setReorders(before); setError('That change did not save. Try again.'); }
   }
 
