@@ -121,7 +121,8 @@ export default function ProductionContent() {
   const [showReceived, setShowReceived] = useState(false);
   const [tab, setTab] = useState<'need' | 'approve' | 'factory' | 'making'>('need');
   const [factoryPath, setFactoryPath] = useState<string | null>(null);
-  // Steps 1 and 2 are for the people who plan production (null = not known yet).
+  // Only the people who plan production may change steps 1 and 2; everyone
+  // else sees them read-only (null = not known yet).
   const [canPlan, setCanPlan] = useState<boolean | null>(null);
   const [canManage, setCanManage] = useState(false);
   const [planners, setPlanners] = useState<string[]>([]);
@@ -150,8 +151,7 @@ export default function ProductionContent() {
     loadReorders();
     fetch('/api/production', { cache: 'no-store' }).then(r => r.json())
       .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath);
-        const plan = d?.canPlan !== false; setCanPlan(plan); setCanManage(Boolean(d?.canManage)); setPlanners(Array.isArray(d?.planners) ? d.planners : []);
-        if (!plan) setTab(tb => tb === 'need' || tb === 'approve' ? 'factory' : tb); })
+        const plan = d?.canPlan !== false; setCanPlan(plan); setCanManage(Boolean(d?.canManage)); setPlanners(Array.isArray(d?.planners) ? d.planners : []); })
       .catch(() => {});
     fetch('/api/discontinued', { cache: 'no-store' }).then(r => r.json())
       .then(d => { if (Array.isArray(d?.discontinued)) setSkipped(new Set(d.discontinued.map((x: { product: string; variant: string }) => normKey(x.product, x.variant)))); })
@@ -444,7 +444,13 @@ export default function ProductionContent() {
     { key: 'factory' as const, step: 3, label: t('Factory queue', '工厂待开工'),            count: queueCount },
     { key: 'making' as const,  step: 4, label: t('In production & shipping', '生产与发货'), count: makingCount },
   ];
-  const TABS = canPlan === false ? ALL_TABS.filter(tb => tb.key !== 'need' && tb.key !== 'approve') : ALL_TABS;
+  const TABS = ALL_TABS;
+  const viewOnly = canPlan === false;
+  const viewOnlyNote = viewOnly && (
+    <p className="mb-3 bg-gray-100 border border-gray-200 rounded-xl px-4 py-2.5 text-sm text-gray-700">
+      🔒 <b>{t('View only.', '仅供查看。')}</b> {t('Only Angie and Orly can order and approve here. You can look, search and filter, but not change anything.', '只有 Angie 和 Orly 可以在这里下单和批准。你可以查看、搜索和筛选，但不能修改。')}
+    </p>
+  );
 
   return (
     <div>
@@ -472,11 +478,11 @@ export default function ProductionContent() {
       )}
 
       {/* ── The four steps ── */}
-      <div role="tablist" aria-label="Production steps" className={`grid grid-cols-2 ${TABS.length === 4 ? 'lg:grid-cols-4' : ''} gap-2 ${canManage ? 'mb-2' : 'mb-5'}`}>
+      <div role="tablist" aria-label="Production steps" className={`grid grid-cols-2 lg:grid-cols-4 gap-2 ${canManage ? 'mb-2' : 'mb-5'}`}>
         {TABS.map(tb => (
           <button key={tb.key} type="button" role="tab" aria-selected={tab === tb.key} onClick={() => setTab(tb.key)}
             className={`text-left rounded-xl border px-3 py-2.5 ${tab === tb.key ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
-            <span className={`block text-xs ${tab === tb.key ? 'text-violet-200' : 'text-gray-400'}`}>{zh ? `Step ${tb.step} 第${tb.step}步` : `Step ${tb.step}`}</span>
+            <span className={`block text-xs ${tab === tb.key ? 'text-violet-200' : 'text-gray-400'}`}>{zh ? `Step ${tb.step} 第${tb.step}步` : `Step ${tb.step}`}{viewOnly && tb.step <= 2 ? ` · 🔒 ${t('view only', '仅查看')}` : ''}</span>
             <span className="flex items-center gap-2">
               <span className="text-sm font-bold leading-tight">{tb.label}</span>
               <span className={`ml-auto text-xs font-bold rounded-full px-2 py-0.5 ${tab === tb.key ? 'bg-white text-violet-700' : tb.count > 0 && tb.key === 'approve' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-700'}`}>{tb.count}</span>
@@ -489,13 +495,13 @@ export default function ProductionContent() {
         <div className="mb-5 text-xs text-gray-500">
           {plannerDraft === null ? (
             <p>
-              🔒 {t('Steps 1 and 2 are only for you', '第1、2步仅限你')}{planners.length > 0 ? ` + ${planners.join(', ')}` : ''}. {t('Everyone else on the team sees steps 3 and 4 only.', '其他成员只能看到第3、4步。')}{' '}
+              🔒 {t('Steps 1 and 2 can only be changed by you', '第1、2步仅限你修改')}{planners.length > 0 ? ` + ${planners.join(', ')}` : ''}. {t('Everyone else can view them but not change anything.', '其他成员只能查看，不能修改。')}{' '}
               <button type="button" onClick={() => setPlannerDraft(planners.join(', '))} className="font-semibold text-violet-700 hover:text-violet-900">{t('Change who', '修改名单')}</button>
             </p>
           ) : (
             <form onSubmit={e => { e.preventDefault(); savePlanners(); }} className="flex flex-wrap items-center gap-2">
               <label className="flex-1 min-w-[240px] flex flex-col gap-1">
-                {t('Login emails that can also use steps 1 and 2 (comma between each)', '可使用第1、2步的登录邮箱（用逗号分隔）')}
+                {t('Login emails that can also change steps 1 and 2 (comma between each)', '可修改第1、2步的登录邮箱（用逗号分隔）')}
                 <input autoFocus type="text" value={plannerDraft} onChange={e => setPlannerDraft(e.target.value)} placeholder="orly@example.com"
                   className="border border-gray-300 rounded-md px-2 py-1.5 text-sm text-gray-800" />
               </label>
@@ -507,14 +513,15 @@ export default function ProductionContent() {
       )}
 
       {/* ── Step 2: requests waiting for approval ── */}
-      {tab === 'approve' && canPlan !== false && (
+      {tab === 'approve' && (
         <section aria-label="Orders to approve">
+          {viewOnlyNote}
           <p className="text-sm text-gray-600 mb-3">{t('Requests from the Needs ordering list. Change any quantity, then approve. Approved orders go to the factory queue.', '来自“需要下单”的申请。可修改数量后批准，批准的订单进入工厂待开工。')}</p>
           {pendingRuns.length === 0 && (
             <p className="text-sm text-gray-500 py-10 text-center bg-white border border-gray-100 rounded-2xl">{t('Nothing waiting for approval.', '没有待批准的订单。')}</p>
           )}
           {/* Newspaper-style columns: each card sits right under the one above, whatever their heights. */}
-          <div className="columns-1 xl:columns-2 gap-4">
+          <fieldset disabled={viewOnly} className={`columns-1 xl:columns-2 gap-4 min-w-0 ${viewOnly ? 'opacity-80' : ''}`}>
             {pendingRuns.map(run => {
               const ids = run.lines.map(l => l.id);
               const fname = factoryNames[clean(run.product)];
@@ -565,7 +572,7 @@ export default function ProductionContent() {
                 </article>
               );
             })}
-          </div>
+          </fieldset>
         </section>
       )}
 
@@ -618,8 +625,9 @@ export default function ProductionContent() {
       )}
 
       {/* ── Step 1: what the selling pace says to make ── */}
-      {tab === 'need' && canPlan !== false && (
+      {tab === 'need' && (
       <section aria-label="Products that need ordering">
+        {viewOnlyNote}
         <h2 className="sr-only">Needs ordering</h2>
         {/* One toolbar: which list (the only coloured part), then filters and settings in quiet grey. */}
         <div className="bg-white border border-gray-200 rounded-2xl mb-4">
@@ -677,6 +685,7 @@ export default function ProductionContent() {
           </p>
         )}
 
+        <fieldset disabled={viewOnly} className={`min-w-0 ${viewOnly ? 'opacity-80' : ''}`}>
         {sections.map(sec => (
         <div key={sec.title || 'one'} className="mb-6">
         {sec.title && (
@@ -835,6 +844,7 @@ export default function ProductionContent() {
         </div>
         </div>
         ))}
+        </fieldset>
         {status === 'ok' && (
           <p className="text-xs text-gray-400 mt-4">
             Priority = sold out or under 15 days of stock on a length that sells at least 5 a month, or anything starred. Same run = another length of the same product with 45 days or less.
