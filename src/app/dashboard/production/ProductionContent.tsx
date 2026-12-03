@@ -4,6 +4,7 @@ import { cachedJson } from '@/src/lib/clientCache';
 import { useEffect, useMemo, useState } from 'react';
 import Header from '@/src/components/Header';
 import { useClient } from '@/src/components/ClientProvider';
+import LegacyImport from './LegacyImport';
 import { RunStages, Photo, Lightbox, toRuns, clean, todayPst, plusDays, shortDate, zhDate, Line, RunPatch, RefFile, RefFiles } from '@/src/components/production/RunCards';
 
 // ── Production Board ─────────────────────────────────────────────────────
@@ -104,6 +105,8 @@ export default function ProductionContent() {
   const [custom, setCustom] = useState<CustomItem[]>([]);
   const [customForm, setCustomForm] = useState<CustomDraft | null>(null);
   const [customBusy, setCustomBusy] = useState('');
+  // '' = the old sheets' orders have not been brought in yet (owner-only banner).
+  const [legacyImported, setLegacyImported] = useState<string | null>(null);
   // Reference photos / videos: per placed order (by product key), and whether file storage is switched on.
   const [attachments, setAttachments] = useState<Record<string, RefFile[]>>({});
   const [uploadsOn, setUploadsOn] = useState(false);
@@ -186,7 +189,7 @@ export default function ProductionContent() {
   useEffect(() => {
     loadReorders();
     fetch('/api/production', { cache: 'no-store' }).then(r => r.json())
-      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom); if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
+      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom); if (d?.configured) setLegacyImported(typeof d.legacyImported === 'string' ? d.legacyImported : ''); if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
         const plan = d?.canPlan !== false; setCanPlan(plan); setCanManage(Boolean(d?.canManage)); setPlanners(Array.isArray(d?.planners) ? d.planners : []); })
       .catch(() => {});
     fetch('/api/discontinued', { cache: 'no-store' }).then(r => r.json())
@@ -558,6 +561,9 @@ export default function ProductionContent() {
         </div>
       )}
 
+      {canManage && legacyImported === '' && status === 'ok' && (
+        <LegacyImport inv={inv} onDone={() => { setLegacyImported(todayPst()); loadReorders(); }} />
+      )}
       {/* ── The four steps ── */}
       <div role="tablist" aria-label="Production steps" className={`grid grid-cols-2 ${TABS.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-2 ${canManage ? 'mb-2' : 'mb-5'}`}>
         {TABS.map(tb => (
