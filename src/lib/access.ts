@@ -9,13 +9,17 @@
 //   sales   — an outside wholesale sales team (e.g. a showroom): only the
 //             Showroom tabs (their own orders and pending drafts). Enforced
 //             server-side the same way as partner.
-export type Role = 'admin' | 'team' | 'partner' | 'sales';
+//   factory — the factory (e.g. its owner): only the Production Board, and
+//             there only its own order steps (ready to start, in production,
+//             shipped). No stock, sales or any other tab. Enforced server-side.
+export type Role = 'admin' | 'team' | 'partner' | 'sales' | 'factory';
 
-export const ROLE_LABELS: Record<Role, string> = { admin: 'Admin', team: 'Team', partner: 'Partner (agency)', sales: 'Sales (showroom)' };
+export const ROLE_LABELS: Record<Role, string> = { admin: 'Admin', team: 'Team', partner: 'Partner (agency)', sales: 'Sales (showroom)', factory: 'Factory (production only)' };
 export const ROLE_HELP: Record<Role, string> = {
   admin: 'Everything, including Financials and Team & Access.',
   team: 'Every tab except Financials and Team & Access.',
   sales: 'Showroom tabs only: their orders and pending draft orders. No store sales, ads, customers, financials or AI.',
+  factory: 'Production Board only: approved orders to start, update and ship. No stock levels, sales, approvals or any other tab.',
   partner: 'Overview (ads view), Ad Performance, Attribution and Traffic only. No customers, retention, products, inventory, returns, financials, goals, tasks, AI or marketplace tabs.',
 };
 
@@ -50,13 +54,20 @@ export function salesCanOpen(pathname: string): boolean {
   return p.startsWith('/dashboard/showroom/') || p.startsWith('/api/showroom/');
 }
 
+/** Pages and API routes a factory login may open: the Production Board and the factory order API behind it. */
+export function factoryCanOpen(pathname: string): boolean {
+  const p = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  if (p.startsWith('/api/auth') || p.startsWith('/login')) return true;
+  return p === '/dashboard/production' || p.startsWith('/api/factory/');
+}
+
 /** Any stored or submitted role string → a Role (unknown values are 'team'). */
 export function normalizeRole(raw: string | null | undefined): Role {
   const r = (raw || '').toLowerCase().trim();
-  return r === 'admin' ? 'admin' : r === 'partner' ? 'partner' : r === 'sales' ? 'sales' : 'team';
+  return r === 'admin' ? 'admin' : r === 'partner' ? 'partner' : r === 'sales' ? 'sales' : r === 'factory' ? 'factory' : 'team';
 }
 
 /** True for logins that see a fixed slice of the dashboard (no Cleo, tasks or alerts). */
 export function isRestricted(role: string | null | undefined): boolean {
-  return role === 'partner' || role === 'sales';
+  return role === 'partner' || role === 'sales' || role === 'factory';
 }

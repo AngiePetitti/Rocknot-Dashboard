@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
-import { partnerCanOpen, salesCanOpen } from '@/src/lib/access';
+import { partnerCanOpen, salesCanOpen, factoryCanOpen } from '@/src/lib/access';
 import { getClient } from '@/src/lib/client';
 
 // The one hostname the sign-in cookie lives on: NextAuth finishes Google
@@ -92,6 +92,16 @@ export async function middleware(req: NextRequest) {
       }
       const home = req.nextUrl.clone();
       home.pathname = '/dashboard';
+      home.search = '';
+      return NextResponse.redirect(home);
+    }
+    // Factory logins see only the Production Board.
+    if (token.role === 'factory' && !factoryCanOpen(pathname)) {
+      if (pathname.startsWith('/api/')) {
+        return new NextResponse(JSON.stringify({ error: 'Forbidden' }), { status: 403, headers: { 'content-type': 'application/json' } });
+      }
+      const home = req.nextUrl.clone();
+      home.pathname = '/dashboard/production';
       home.search = '';
       return NextResponse.redirect(home);
     }
