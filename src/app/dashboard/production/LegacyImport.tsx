@@ -1,0 +1,135 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import { LEGACY_ORDERS, LEGACY_NO_QTY, matchLegacy, type LegacyStage, type InvLike } from '@/src/lib/legacyOrders';
+
+// One-time, owner-only: bring the orders already placed with the factory (from
+// the two old Google Sheets) into the board. Nothing is written until the
+// owner has checked the list and pressed the button.
+const SRC = { R: 'Reorder Plan', N: 'New Arrivals', O: 'ORLY ORDER tab', B: 'BFCM restock' } as const;
+const STAGE_LABEL: Record<LegacyStage, string> = { ordered: 'Factory queue', production: 'In production', shipped: 'Shipped' };
+
+interface Edit { on?: boolean; qty?: string; stage?: LegacyStage; target?: string }
+
+export default function LegacyImport({ inv, onDone }: { inv: InvLike[]; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [box, setBox] = useState('');
+  const [edits, setEdits] = useState<Record<number, Edit>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [filter, setFilter] = useState<'all' | 'check'>('all');
+
+  // Every Shopify product + variant, as "Product | Variant", for matching by hand.
+  const invNames = useMemo(() => Array.from(new Set(inv.map(i => `${i.product}${i.variant ? ` | ${i.variant}` : ''}`))).sort(), [inv]);
+  const auto = useMemo(() => LEGACY_ORDERS.map(l => l.isNew ? null : matchLegacy(l, inv)), [inv]);
+  const boxUnits = Math.max(0, Math.round(Number(box) || 0));
+
+  const rows = LEGACY_ORDERS.map((l, i) => {
+    const e = edits[i] || {};
+    const sheetName = `${l.family}${l.option ? ` · ${l.option}` : ''}`;
+    const m = auto[i];
+    const target = e.target ?? (m ? `${m.product}${m.variant ? ` | ${m.variant}` : ''}` : '');
+    const known = !!target && invNames.includes(target);
+    const defQty = l.boxes ? l.boxes * boxUnits : l.qty;
+    const qty = e.qty !== undefined ? Math.max(0, Math.round(Number(e.qty) || 0)) : defQty;
+    const on = e.on ?? true;
+    // What gets written: the Shopify name when matched, otherwise the sheet's own name.
+    const [prod, variant] = known ? target.split(' | ') : [l.isNew ? `[New 新品] ${l.family}` : l.family, l.option];
+    const needsCheck = on && (qty <= 0 || (!l.isNew && !known) || !!l.note);
+    return { i, l, sheetName, target, known, qty, on, stage: e.stage ?? l.stage, product: prod, variant: variant || '', needsCheck };
+  });
+  const chosen = rows.filter(r => r.on && r.qty > 0);
+  const units = chosen.reduce((s, r) => s + r.qty, 0);
+  const unmatched = rows.filter(r => r.on && !r.l.isNew && !r.known).length;
+  const noQty = rows.filter(r => r.on && r.qty <= 0).length;
+  const set = (i: number, e: Edit) => setEdits(prev => ({ ...prev, [i]: { ...prev[i], ...e } }));
+
+  async function send(body: object) {
+    setBusy(true); setError('');
+    try {
+      const res = await fetch('/api/production', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { setError(d?.error || 'That did not save. Try again.'); return; }
+      onDone();
+    } catch { setError('That did not save. Check your connection and try again.'); }
+    finally { setBusy(false); }
+  }
+  const run = () => {
+    if (!window.confirm(`Add ${chosen.length} order lines (${units.toLocaleString()} units) to the board? This can only be done once.`)) return;
+    send({ importLegacy: chosen.map(r => ({ product: r.product, variant: r.variant, qty: r.qty, stage: r.stage })) });
+  };
+
+  if (!open) {
+    return (
+      <div className="mb-4 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3">
+        <p className="flex-1 min-w-[240px] text-sm text-amber-900"><b>Orders from the old Google Sheets are not on this board yet.</b> {LEGACY_ORDERS.length} lines already placed with the factory are ready to check and bring in. Only you see this.</p>
+        <button type="button" onClick={() => setOpen(true)} className="text-sm font-semibold px-3 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white">Review and bring in</button>
+        <button type="button" disabled={busy} onClick={() => { if (window.confirm('Hide this for good without bringing anything in?')) send({ hideLegacy: true }); }} className="text-xs text-amber-800 underline">Not needed</button>
+      </div>
+    );
+  }
+
+  const shown = filter === 'check' ? rows.filter(r => r.needsCheck) : rows;
+  return (
+    <section aria-label="Bring in orders from the old sheets" className="mb-5 bg-white border border-amber-300 rounded-2xl p-4">
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="flex-1 min-w-[260px]">
+          <h2 className="text-base font-bold text-gray-900">Bring in orders from the old sheets</h2>
+          <p className="text-sm text-gray-600 mt-0.5">Each line is an order already placed with the factory. Untick anything that already arrived or should not come over, fix any quantity, then press the button. Lines matched to a Shopify product are subtracted from what the board suggests; unmatched lines still show in the factory steps but are not subtracted.</p>
+        </div>
+        <button type="button" onClick={() => setOpen(false)} className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-200 text-gray-700">Close</button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mt-3 text-sm">
+        <label className="font-semibold text-gray-700">Units in 1 box
+          <input type="number" min={1} value={box} onChange={e => setBox(e.target.value)} placeholder="?" className="ml-2 w-20 border border-gray-300 rounded-lg px-2 py-1.5 font-normal" />
+        </label>
+        <span className="text-gray-600"><b>{chosen.length}</b> lines · <b>{units.toLocaleString()}</b> units to bring in</span>
+        {unmatched > 0 && <span className="text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-2.5 py-0.5">{unmatched} not matched to Shopify</span>}
+        {noQty > 0 && <span className="text-red-700 bg-red-50 border border-red-200 rounded-full px-2.5 py-0.5">{noQty} with no quantity (will be skipped)</span>}
+        <label className="ml-auto flex items-center gap-1.5 text-gray-600"><input type="checkbox" checked={filter === 'check'} onChange={e => setFilter(e.target.checked ? 'check' : 'all')} /> Show only lines to check</label>
+      </div>
+
+      <datalist id="legacy-inv">{invNames.map(n => <option key={n} value={n} />)}</datalist>
+      <div className="mt-3 overflow-x-auto border border-gray-200 rounded-xl max-h-[60vh] overflow-y-auto">
+        <table className="w-full text-sm min-w-[860px]">
+          <thead className="bg-gray-50 text-left text-xs text-gray-600 sticky top-0">
+            <tr><th className="px-2 py-2 w-8"><span className="sr-only">Include</span></th><th className="px-2 py-2">On the sheet</th><th className="px-2 py-2">Shopify product it counts against</th><th className="px-2 py-2 w-24">Units</th><th className="px-2 py-2 w-36">Goes to</th><th className="px-2 py-2">Note</th></tr>
+          </thead>
+          <tbody>
+            {shown.map(r => (
+              <tr key={r.i} className={`border-t border-gray-100 align-top ${r.on ? '' : 'opacity-40'}`}>
+                <td className="px-2 py-1.5"><input type="checkbox" checked={r.on} onChange={e => set(r.i, { on: e.target.checked })} aria-label={`Include ${r.sheetName}`} /></td>
+                <td className="px-2 py-1.5"><span className="font-semibold text-gray-900">{r.sheetName}</span><span className="block text-xs text-gray-500">{SRC[r.l.src]}{r.l.boxes ? ` · ${r.l.boxes} box` : ''}</span></td>
+                <td className="px-2 py-1.5">
+                  {r.l.isNew ? <span className="text-xs text-violet-700 bg-violet-50 rounded-full px-2 py-0.5">New style, not in Shopify</span> : (
+                    <>
+                      <input list="legacy-inv" value={r.target} onChange={e => set(r.i, { target: e.target.value })} placeholder="Type to find the product" aria-label={`Shopify product for ${r.sheetName}`}
+                        className={`w-full border rounded-lg px-2 py-1 text-sm ${r.known ? 'border-gray-200' : 'border-amber-400 bg-amber-50'}`} />
+                      {!r.known && <span className="block text-xs text-amber-800 mt-0.5">Not matched. Pick the product, or leave it and it comes in under the sheet name.</span>}
+                    </>
+                  )}
+                </td>
+                <td className="px-2 py-1.5"><input type="number" min={0} value={edits[r.i]?.qty ?? (r.qty || '')} onChange={e => set(r.i, { qty: e.target.value })} aria-label={`Units for ${r.sheetName}`}
+                  className={`w-20 border rounded-lg px-2 py-1 text-sm ${r.qty > 0 ? 'border-gray-200' : 'border-red-300 bg-red-50'}`} /></td>
+                <td className="px-2 py-1.5">
+                  <select value={r.stage} onChange={e => set(r.i, { stage: e.target.value as LegacyStage })} aria-label={`Step for ${r.sheetName}`} className="border border-gray-200 rounded-lg px-1.5 py-1 text-sm bg-white">
+                    {(Object.keys(STAGE_LABEL) as LegacyStage[]).map(k => <option key={k} value={k}>{STAGE_LABEL[k]}</option>)}
+                  </select>
+                </td>
+                <td className="px-2 py-1.5 text-xs text-gray-600">{r.l.note || ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <p className="text-xs text-gray-500 mt-2">Left out because the sheets gave no quantity: {LEGACY_NO_QTY.join('; ')}. Add these by hand under New arrivals when you know the numbers. The Spring/Summer 2027 tab is not included.</p>
+      {error && <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-2">{error}</p>}
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button type="button" onClick={run} disabled={busy || chosen.length === 0} className="text-sm font-bold px-4 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{busy ? 'Adding…' : `Bring in ${chosen.length} lines`}</button>
+        <span className="text-xs text-gray-500">This can be done once. After that, change orders in the factory steps as usual.</span>
+      </div>
+    </section>
+  );
+}

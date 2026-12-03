@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isChatStoreConfigured } from '@/src/lib/chatStore';
+import { isChatStoreConfigured, addReorders } from '@/src/lib/chatStore';
 import { loadDoc, saveDoc } from '@/src/lib/docStore';
 import { getFactoryToken, resetFactoryToken } from '@/src/lib/factoryLink';
 import { boardAccess, cleanEmails } from '@/src/lib/boardAccess';
@@ -59,7 +59,7 @@ function readCustom(v: unknown): CustomItem[] {
 }
 
 interface Season { until: string; note: string }
-interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[]; attachments: Record<string, RefFile[]> }
+interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[]; attachments: Record<string, RefFile[]>; legacyImported: string }
 
 function readSeasonal(v: unknown): Record<string, Season> {
   const out: Record<string, Season> = {};
@@ -72,7 +72,7 @@ function readSeasonal(v: unknown): Record<string, Season> {
 
 async function load(): Promise<BoardMeta> {
   const raw = await loadDoc(DOC);
-  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {} };
+  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, legacyImported: '' };
   try {
     const parsed = JSON.parse(raw) as Partial<BoardMeta>;
     return {
@@ -82,9 +82,10 @@ async function load(): Promise<BoardMeta> {
       planners: cleanEmails(parsed.planners),
       custom: readCustom(parsed.custom),
       attachments: readAttachments(parsed.attachments),
+      legacyImported: typeof parsed.legacyImported === 'string' ? parsed.legacyImported : '',
     };
   } catch {
-    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {} };
+    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, legacyImported: '' };
   }
 }
 
@@ -104,7 +105,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Storage not configured' }, { status: 500 });
-  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; attachKey?: string; files?: unknown };
+  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; attachKey?: string; files?: unknown; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean };
   try {
     body = await req.json();
   } catch {
@@ -139,6 +140,22 @@ export async function POST(req: NextRequest) {
       const [item] = readCustom([{ ...body.custom, id, addedBy: session?.user?.email?.split('@')[0] || '', addedAt: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }) }]);
       if (!item) return NextResponse.json({ error: 'A name and at least one quantity are required' }, { status: 400 });
       meta.custom = [...meta.custom.filter(c => c.id !== id), item];
+    } else if (Array.isArray(body.importLegacy) || body.hideLegacy) {
+      // One-time carry-over of the orders placed before the board existed.
+      if (!(await boardAccess(meta.planners)).canManage) return NextResponse.json({ error: 'Only the owner can do this' }, { status: 403 });
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+      if (Array.isArray(body.importLegacy)) {
+        if (meta.legacyImported) return NextResponse.json({ error: 'The old sheets were already brought in. Nothing was added again.' }, { status: 409 });
+        const lines = body.importLegacy
+          .map(l => ({ product: String(l.product || '').trim().slice(0, 200), variant: String(l.variant || '').trim().slice(0, 120), qty: Math.max(0, Math.round(Number(l.qty) || 0)),
+            stage: (l.stage === 'production' || l.stage === 'shipped' ? l.stage : 'ordered') as 'ordered' | 'production' | 'shipped' }))
+          .filter(l => l.product && l.qty > 0).slice(0, 600);
+        if (lines.length === 0) return NextResponse.json({ error: 'Nothing to bring in' }, { status: 400 });
+        const session = authConfigured() ? await getServerSession(authOptions) : null;
+        const by = session?.user?.email?.split('@')[0] || 'old sheet';
+        await addReorders(lines.map(l => ({ ...l, orderedDate: today, orderedBy: 'old sheet', approvedBy: by, po: `oldsheet_${l.stage}`, stageDate: today })));
+      }
+      meta.legacyImported = today;
     } else if (typeof body.attachKey === 'string' && body.attachKey) {
       // Reference files for an order that has been placed, by product key.
       const files = readFiles(body.files);
