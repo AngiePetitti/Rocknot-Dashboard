@@ -141,7 +141,7 @@ export default function ProductionContent() {
   const dt = (iso?: string) => zh && iso ? `${shortDate(iso)} (${zhDate(iso)})` : shortDate(iso);
 
   const [paceMode, setPaceMode] = useState<'30' | '90'>('30');
-  const [target, setTarget] = useState<'60' | '90'>('60');
+  const [target, setTarget] = useState<'60' | '90' | '120'>('60');
   const [view, setView] = useState<'now' | 'next' | 'all' | 'later'>('now');
   const [sort, setSort] = useState<'most' | 'least' | 'name'>('most');
   const [category, setCategory] = useState('all');
@@ -742,7 +742,7 @@ export default function ProductionContent() {
             <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
                <Picker label={t('Pace', '销售速度')} value={has30 ? paceMode : '90'} onChange={setPaceMode}
                 options={has30 ? [{ v: '30', l: t('Last 30 days', '近30天') }, { v: '90', l: t('Last 90 days', '近90天') }] : [{ v: '90', l: t('Last 90 days', '近90天') }]} />
-              <Picker label={t('Make enough for', '备货天数')} value={target} onChange={setTarget} options={[{ v: '60', l: t('60 days', '60天') }, { v: '90', l: t('90 days', '90天') }]} />
+              <Picker label={t('Make enough for', '备货天数')} value={target} onChange={setTarget} options={[{ v: '60', l: t('60 days', '60天') }, { v: '90', l: t('90 days', '90天') }, { v: '120', l: t('120 days', '120天') }]} />
               <Picker label={t('Sort', '排序')} value={sort} onChange={setSort} options={[{ v: 'most', l: t('Most critical', '最紧急') }, { v: 'least', l: t('Least critical', '最不紧急') }, { v: 'name', l: t('A to Z', '按名称') }]} />
             </div>
           </div>
