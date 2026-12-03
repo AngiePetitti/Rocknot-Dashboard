@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 // Shared by the team's Production Board and the factory's private page: the
 // cards for an approved production run as it moves
@@ -95,6 +96,95 @@ export function Lightbox({ zoom, caption, onClose }: { zoom: { url: string; name
   );
 }
 
+/** A PO number people can say out loud: the last digits of the run id, or the order date. */
+export const poNumber = (run: Run) => {
+  const po = run.lines.find(l => l.po)?.po || '';
+  const digits = po.replace(/\D/g, '');
+  return digits ? `PO-${digits.slice(-6)}` : `PO-${run.orderedDate.replace(/-/g, '').slice(2)}`;
+};
+
+/**
+ * The printed purchase orders: one block per order with a big photo, the
+ * factory's name for the product, and a quantity table. Lives outside the app
+ * (portal to <body>) so printing shows only this, never the dashboard chrome.
+ */
+function PrintSheet({ runs, brand, imageFor, factoryNames, onDone }: {
+  runs: Run[]; brand?: string; imageFor: (product: string) => string; factoryNames: Record<string, string>; onDone: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const imgs = Array.from(root.current?.querySelectorAll('img') || []);
+    // Wait for the photos (2.5s at most) so they are on the paper.
+    Promise.race([
+      Promise.all(imgs.map(i => i.complete ? null : new Promise(r => { i.onload = r; i.onerror = r; }))),
+      new Promise(r => setTimeout(r, 2500)),
+    ]).then(() => { if (cancelled) return; window.print(); onDone(); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const cell = { border: '1px solid #999', padding: '6px 10px' } as const;
+  return createPortal(
+    <div ref={root} className="po-print-root">
+      <style>{`
+        .po-print-root { display: none; }
+        @media print {
+          body > *:not(.po-print-root) { display: none !important; }
+          .po-print-root { display: block; color: #000; background: #fff; font-size: 12pt; }
+          .po-sheet { break-inside: avoid; break-after: page; padding: 0; }
+          .po-sheet:last-child { break-after: auto; }
+          @page { margin: 14mm; }
+        }
+      `}</style>
+      {runs.map(run => {
+        const fname = factoryNames[clean(run.product)];
+        const img = imageFor(run.product);
+        return (
+          <section key={run.id} className="po-sheet">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderBottom: '2px solid #000', paddingBottom: 6, marginBottom: 12 }}>
+              <h1 style={{ fontSize: '18pt', fontWeight: 700 }}>{brand ? `${brand} ` : ''}Purchase Order <span lang="zh-CN">采购订单</span></h1>
+              <p style={{ fontSize: '14pt', fontWeight: 700 }}>{poNumber(run)}</p>
+            </div>
+            <div style={{ display: 'flex', gap: 18, marginBottom: 14 }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {img && <img src={thumb(img, 600)} alt="" style={{ width: 190, height: 190, objectFit: 'cover', border: '1px solid #999', borderRadius: 6 }} />}
+              <div style={{ flex: 1 }}>
+                {fname && <p style={{ fontSize: '16pt', fontWeight: 700 }}>{fname}</p>}
+                <p style={{ fontSize: fname ? '12pt' : '16pt', fontWeight: fname ? 400 : 700 }}>{run.product}</p>
+                <table style={{ marginTop: 10, fontSize: '11pt' }}>
+                  <tbody>
+                    <tr><td style={{ paddingRight: 14 }}>Order date <span lang="zh-CN">下单日期</span></td><td><b>{shortDate(run.orderedDate)} ({zhDate(run.orderedDate)})</b></td></tr>
+                    {run.eta && run.stage !== 'shipped' && <tr><td style={{ paddingRight: 14 }}>Needed by <span lang="zh-CN">交货期限</span></td><td><b>{shortDate(run.eta)} ({zhDate(run.eta)})</b></td></tr>}
+                    <tr><td style={{ paddingRight: 14 }}>Finish date <span lang="zh-CN">完成日期</span></td><td>{run.estCompletion ? <b>{shortDate(run.estCompletion)} ({zhDate(run.estCompletion)})</b> : '________________'}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13pt' }}>
+              <thead>
+                <tr>
+                  <th style={{ ...cell, textAlign: 'left' }}>Size / length <span lang="zh-CN">规格</span></th>
+                  <th style={{ ...cell, textAlign: 'right', width: '30%' }}>Quantity <span lang="zh-CN">数量</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {run.lines.map(l => (
+                  <tr key={l.id}><td style={cell}>{l.variant || 'One size 均码'}</td><td style={{ ...cell, textAlign: 'right', fontWeight: 700 }}>{l.qty.toLocaleString()}</td></tr>
+                ))}
+                <tr><td style={{ ...cell, fontWeight: 700 }}>Total <span lang="zh-CN">合计</span></td><td style={{ ...cell, textAlign: 'right', fontWeight: 700 }}>{run.units.toLocaleString()}</td></tr>
+              </tbody>
+            </table>
+            <p style={{ marginTop: 18, fontSize: '11pt' }}>Notes <span lang="zh-CN">备注</span>:</p>
+            <div style={{ borderBottom: '1px solid #999', height: 28 }} />
+            <div style={{ borderBottom: '1px solid #999', height: 28 }} />
+          </section>
+        );
+      })}
+    </div>,
+    document.body,
+  );
+}
+
 const STAGE_META: Record<'ordered' | 'production' | 'shipped', { title: string; hint: string; tone: string; head: string; empty: string; zh: { title: string; hint: string; empty: string } }> = {
   ordered:    { title: 'Ready to start',  hint: 'Approved. Waiting for the factory to begin.',           tone: 'border-amber-200 bg-amber-50',   head: 'text-amber-900',  empty: 'No approved orders waiting to start.',
                 zh: { title: '待开工', hint: '已批准，等待工厂开始生产。', empty: '没有待开工的订单。' } },
@@ -124,6 +214,8 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
   const [date, setDate] = useState('');
   const [note, setNote] = useState('');
   const [copied, setCopied] = useState<string | null>(null);
+  // Orders being sent to the printer (null = none).
+  const [printing, setPrinting] = useState<Run[] | null>(null);
 
   function copyRun(run: Run) {
     const fname = factoryNames[clean(run.product)];
@@ -144,6 +236,7 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
   const cols = show.length >= 3 ? 'lg:grid-cols-3' : show.length === 2 ? 'lg:grid-cols-2' : '';
   return (
     <div className={`grid grid-cols-1 ${cols} gap-3 items-start`}>
+      {printing && <PrintSheet runs={printing} brand={brand} imageFor={imageFor} factoryNames={factoryNames} onDone={() => setPrinting(null)} />}
       {show.map(stage => {
         const meta = STAGE_META[stage];
         const col = runs.filter(r => r.stage === stage).sort((a, b) =>
@@ -153,7 +246,13 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
           <div key={stage} className={`rounded-2xl border ${meta.tone} p-3`}>
             <div className="flex items-center gap-2 mb-0.5">
               <h3 className={`text-base font-bold ${meta.head}`}>{meta.title}{zh && <span lang="zh-CN" className="ml-2">{meta.zh.title}</span>}</h3>
-              <span className="ml-auto text-xs font-bold bg-white/80 rounded-full px-2 py-0.5 text-gray-700">{col.length}</span>
+              {col.length > 0 && (
+                <button type="button" onClick={() => setPrinting(col)}
+                  className="ml-auto text-xs font-semibold px-2.5 py-1 rounded-lg bg-white border border-gray-300 text-gray-700 hover:bg-gray-50">
+                  {t(col.length === 1 ? 'Print PO' : `Print all ${col.length} POs`, col.length === 1 ? '打印订单' : '打印全部订单')}
+                </button>
+              )}
+              <span className={`${col.length > 0 ? '' : 'ml-auto '}text-xs font-bold bg-white/80 rounded-full px-2 py-0.5 text-gray-700`}>{col.length}</span>
             </div>
             <p className="text-xs text-gray-600 mb-2.5">{meta.hint}{zh && <span lang="zh-CN" className="block">{meta.zh.hint}</span>}</p>
             {col.length === 0 && <p className="text-sm text-gray-500 py-4 text-center">{meta.empty}{zh && <span lang="zh-CN" className="block">{meta.zh.empty}</span>}</p>}
@@ -273,8 +372,14 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                       </div>
                     )}
 
+                    {mode === 'factory' && (
+                      <div className="mt-2 text-xs">
+                        <button type="button" onClick={() => setPrinting([run])} className="font-semibold text-gray-500 hover:text-gray-800">{poNumber(run)} · Print 打印</button>
+                      </div>
+                    )}
                     {mode === 'team' && (
                       <div className="flex items-center gap-3 mt-2 text-xs">
+                        <button type="button" onClick={() => setPrinting([run])} className="font-semibold text-gray-500 hover:text-gray-800">Print PO</button>
                         <button type="button" onClick={() => copyRun(run)} className="font-semibold text-gray-500 hover:text-gray-800">{copied === run.id ? 'Copied' : 'Copy as text'}</button>
                         {stage === 'ordered' && <button type="button" onClick={() => onUpdate(ids, { stage: 'pending' })} className="font-semibold text-gray-500 hover:text-gray-800">Back to approval</button>}
                         {onRemove && <button type="button" onClick={() => onRemove(ids, run.product)} className="ml-auto text-gray-400 hover:text-red-600">Remove</button>}
