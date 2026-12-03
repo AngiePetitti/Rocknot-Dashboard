@@ -4,7 +4,7 @@ import { cachedJson } from '@/src/lib/clientCache';
 import { useEffect, useMemo, useState } from 'react';
 import Header from '@/src/components/Header';
 import { useClient } from '@/src/components/ClientProvider';
-import { RunStages, Photo, Lightbox, toRuns, clean, todayPst, plusDays, shortDate, Line, RunPatch } from '@/src/components/production/RunCards';
+import { RunStages, Photo, Lightbox, toRuns, clean, todayPst, plusDays, shortDate, zhDate, Line, RunPatch } from '@/src/components/production/RunCards';
 
 // ── Production Board ─────────────────────────────────────────────────────
 // The reorder workflow the team used to run from a Google Sheet, in four steps:
@@ -45,6 +45,9 @@ const LEVEL: Record<Level, { label: string; bg: string; text: string; rank: numb
 // Hand-typed PO names never byte-match Shopify's strings (curly quotes,
 // hyphens, "Default Title") — compare on letters and digits only. Same rule
 // as the Inventory tab, so orders logged there line up here.
+const LEVEL_ZH: Record<Level, string> = { soldout: '售罄', critical: '紧急', low: '库存低', watch: '需关注', ok: '充足', idle: '无销量' };
+const TYPE_ZH: Record<string, string> = { accessories: '配饰', apparel: '服装', handbags: '手袋', bags: '包', jewelry: '首饰', other: '其他', straps: '肩带', hats: '帽子', shoes: '鞋', belts: '腰带' };
+
 const normKey = (product: string, variant: string) => `${clean(product)}|${clean(variant)}`;
 
 const ceil10 = (n: number) => Math.ceil(n / 10) * 10;
@@ -94,6 +97,12 @@ export default function ProductionContent() {
   const [seasonDate, setSeasonDate] = useState('');
   const [seasonNote, setSeasonNote] = useState('');
   const [error, setError] = useState('');
+  // Show Chinese beside the English across the whole board (remembered per browser).
+  const [zh, setZh] = useState(false);
+  useEffect(() => { try { setZh(window.localStorage.getItem('pb_zh') === '1'); } catch { /* private mode */ } }, []);
+  const toggleZh = () => setZh(v => { try { window.localStorage.setItem('pb_zh', v ? '0' : '1'); } catch { /* private mode */ } return !v; });
+  const t = (en: string, cn: string) => zh ? `${en} ${cn}` : en;
+  const dt = (iso?: string) => zh && iso ? `${shortDate(iso)} (${zhDate(iso)})` : shortDate(iso);
 
   const [paceMode, setPaceMode] = useState<'30' | '90'>('30');
   const [target, setTarget] = useState<'60' | '90'>('60');
@@ -270,10 +279,11 @@ export default function ProductionContent() {
     const daysToArrival = Math.round((Date.parse(arrival) - Date.parse(todayPst())) / 86400000);
     const daysOfStock = Math.max(0, item.currentStock) / pace;
     if (daysOfStock >= daysToArrival) return '';
-    const name = l.variant || 'This';
+    const name = l.variant || t('This', '此款');
     return item.currentStock <= 0
-      ? `${name}: sold out now, about ${Math.max(0, daysToArrival)} days until this arrives`
-      : `${name}: ${item.currentStock} left, sells out in about ${Math.round(daysOfStock)} days, ${Math.round(daysToArrival - daysOfStock)} days before this arrives`;
+      ? t(`${name}: sold out now, about ${Math.max(0, daysToArrival)} days until this arrives`, `已售罄，约${Math.max(0, daysToArrival)}天后到货`)
+      : t(`${name}: ${item.currentStock} left, sells out in about ${Math.round(daysOfStock)} days, ${Math.round(daysToArrival - daysOfStock)} days before this arrives`,
+        `剩${item.currentStock}件，约${Math.round(daysOfStock)}天售完，比到货早${Math.round(daysToArrival - daysOfStock)}天`);
   };
 
   const isOn = (r: VariantRow) => picks[r.key]?.on ?? ((r.priority || r.addOn) && r.suggested > 0);
@@ -411,18 +421,24 @@ export default function ProductionContent() {
   }
 
   const TABS = [
-    { key: 'need' as const,    step: 1, label: 'Needs ordering',           count: nowCount },
-    { key: 'approve' as const, step: 2, label: 'To approve',               count: pendingRuns.length },
-    { key: 'factory' as const, step: 3, label: 'Factory queue',            count: queueCount },
-    { key: 'making' as const,  step: 4, label: 'In production & shipping', count: makingCount },
+    { key: 'need' as const,    step: 1, label: t('Needs ordering', '需要下单'),         count: nowCount },
+    { key: 'approve' as const, step: 2, label: t('To approve', '待批准'),             count: pendingRuns.length },
+    { key: 'factory' as const, step: 3, label: t('Factory queue', '工厂待开工'),            count: queueCount },
+    { key: 'making' as const,  step: 4, label: t('In production & shipping', '生产与发货'), count: makingCount },
   ];
 
   return (
     <div>
       <Header
-        title="Production Board"
-        subtitle="What needs ordering from selling pace, what is waiting for approval, and where each order is at the factory."
+        title={t('Production Board', '生产看板')}
+        subtitle={t('What needs ordering from selling pace, what is waiting for approval, and where each order is at the factory.', '根据销售速度显示需要下单的产品、待批准的订单，以及每个订单在工厂的进度。')}
       />
+      <div className="flex justify-end -mt-2 mb-3">
+        <button type="button" onClick={toggleZh} aria-pressed={zh}
+          className={`text-xs font-semibold px-3 py-1.5 rounded-lg border ${zh ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'}`}>
+          {zh ? '中文 Chinese: on' : '中文 Show Chinese'}
+        </button>
+      </div>
 
       {error && (
         <div role="alert" className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5 mb-4 text-sm text-red-700">
@@ -432,19 +448,19 @@ export default function ProductionContent() {
       )}
       {!storeReady && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 mb-4 text-sm text-amber-800">
-          Order storage is not connected on this deployment, so orders cannot be saved yet.
+          {t('Order storage is not connected on this deployment, so orders cannot be saved yet.', '订单存储尚未连接，暂时无法保存订单。')}
         </div>
       )}
 
       {/* ── The four steps ── */}
       <div role="tablist" aria-label="Production steps" className="grid grid-cols-2 lg:grid-cols-4 gap-2 mb-5">
-        {TABS.map(t => (
-          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
-            className={`text-left rounded-xl border px-3 py-2.5 ${tab === t.key ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
-            <span className={`block text-xs ${tab === t.key ? 'text-violet-200' : 'text-gray-400'}`}>Step {t.step}</span>
+        {TABS.map(tb => (
+          <button key={tb.key} type="button" role="tab" aria-selected={tab === tb.key} onClick={() => setTab(tb.key)}
+            className={`text-left rounded-xl border px-3 py-2.5 ${tab === tb.key ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
+            <span className={`block text-xs ${tab === tb.key ? 'text-violet-200' : 'text-gray-400'}`}>{zh ? `Step ${tb.step} 第${tb.step}步` : `Step ${tb.step}`}</span>
             <span className="flex items-center gap-2">
-              <span className="text-sm font-bold leading-tight">{t.label}</span>
-              <span className={`ml-auto text-xs font-bold rounded-full px-2 py-0.5 ${tab === t.key ? 'bg-white text-violet-700' : t.count > 0 && t.key === 'approve' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-700'}`}>{t.count}</span>
+              <span className="text-sm font-bold leading-tight">{tb.label}</span>
+              <span className={`ml-auto text-xs font-bold rounded-full px-2 py-0.5 ${tab === tb.key ? 'bg-white text-violet-700' : tb.count > 0 && tb.key === 'approve' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-700'}`}>{tb.count}</span>
             </span>
           </button>
         ))}
@@ -453,9 +469,9 @@ export default function ProductionContent() {
       {/* ── Step 2: requests waiting for approval ── */}
       {tab === 'approve' && (
         <section aria-label="Orders to approve">
-          <p className="text-sm text-gray-600 mb-3">Requests from the Needs ordering list. Change any quantity, then approve. Approved orders go to the factory queue.</p>
+          <p className="text-sm text-gray-600 mb-3">{t('Requests from the Needs ordering list. Change any quantity, then approve. Approved orders go to the factory queue.', '来自“需要下单”的申请。可修改数量后批准，批准的订单进入工厂待开工。')}</p>
           {pendingRuns.length === 0 && (
-            <p className="text-sm text-gray-500 py-10 text-center bg-white border border-gray-100 rounded-2xl">Nothing waiting for approval.</p>
+            <p className="text-sm text-gray-500 py-10 text-center bg-white border border-gray-100 rounded-2xl">{t('Nothing waiting for approval.', '没有待批准的订单。')}</p>
           )}
           {/* Newspaper-style columns: each card sits right under the one above, whatever their heights. */}
           <div className="columns-1 xl:columns-2 gap-4">
@@ -473,9 +489,9 @@ export default function ProductionContent() {
                     <Photo url={img} name={run.product} size={88} onOpen={() => setZoom({ url: img, name: run.product })} />
                     <div className="min-w-0 flex-1">
                       <h3 className="text-base font-bold text-gray-900 leading-snug break-words">{run.product}</h3>
-                      {fname && <p className="text-xs text-amber-800 mt-0.5">Factory name: <b>{fname}</b></p>}
+                      {fname && <p className="text-xs text-amber-800 mt-0.5">{t('Factory name', '工厂名称')}: <b>{fname}</b></p>}
                       <p className="text-xs text-gray-500 mt-1">
-                        Requested {shortDate(run.orderedDate)}{run.orderedBy ? ` by ${run.orderedBy}` : ''}{run.eta ? ` · needed by ${shortDate(run.eta)}` : ''}
+                        {t('Requested', '申请')} {dt(run.orderedDate)}{run.orderedBy ? ` by ${run.orderedBy}` : ''}{run.eta ? ` · ${t('needed by', '交货期限')} ${dt(run.eta)}` : ''}
                       </p>
                     </div>
                   </div>
@@ -485,8 +501,8 @@ export default function ProductionContent() {
                       return (
                         <div key={l.id} className="py-2.5 flex items-center gap-3">
                           <span className="min-w-0 flex-1">
-                            <span className="block text-sm font-semibold text-gray-900 break-words">{l.variant || 'One size'}</span>
-                            {stock && <span className="block text-xs text-gray-500">{stock.currentStock.toLocaleString()} on hand</span>}
+                            <span className="block text-sm font-semibold text-gray-900 break-words">{l.variant || t('One size', '均码')}</span>
+                            {stock && <span className="block text-xs text-gray-500">{stock.currentStock.toLocaleString()} {t('on hand', '库存')}</span>}
                           </span>
                           <div className="flex items-center rounded-lg border border-gray-300">
                             <button type="button" onClick={() => setApproveQty(p => ({ ...p, [l.id]: Math.max(10, qtyFor(l) - 10) }))} className="w-9 h-9 text-lg text-gray-600 hover:bg-gray-50 rounded-l-lg" aria-label="10 fewer">−</button>
@@ -500,11 +516,11 @@ export default function ProductionContent() {
                     })}
                   </div>
                   <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-center gap-x-3 gap-y-2">
-                    <p className="text-sm text-gray-700 flex-1 min-w-[120px]"><b>{total.toLocaleString()} units</b></p>
+                    <p className="text-sm text-gray-700 flex-1 min-w-[120px]"><b>{total.toLocaleString()} {t('units', '件')}</b></p>
                     <button type="button" onClick={() => removeRun(ids, run.product)}
-                      className="text-sm font-semibold px-4 py-2.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50">Decline</button>
+                      className="text-sm font-semibold px-4 py-2.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50">{t('Decline', '拒绝')}</button>
                     <button type="button" onClick={() => updateRun(ids, { stage: 'ordered', ...(Object.keys(changed).length ? { qtys: changed } : {}) })}
-                      className="text-sm font-bold px-5 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Approve</button>
+                      className="text-sm font-bold px-5 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Approve', '批准')}</button>
                   </div>
                 </article>
               );
@@ -517,19 +533,19 @@ export default function ProductionContent() {
       {tab === 'factory' && (
         <section aria-label="Factory queue">
           <div className="bg-white border border-gray-200 rounded-2xl px-4 py-3 mb-4">
-            <p className="text-sm font-bold text-gray-900">The factory&apos;s own page</p>
-            <p className="text-xs text-gray-600 mt-0.5 mb-2">Send the factory this private link. It needs no login and shows only approved orders, with photos. They tap Start production, set the completion date, and add shipping details there. Anyone with the link can update statuses, so share it only with the factory.</p>
+            <p className="text-sm font-bold text-gray-900">{t('The factory’s own page', '工厂专用页面')}</p>
+            <p className="text-xs text-gray-600 mt-0.5 mb-2">{t('Send the factory this private link. It needs no login and shows only approved orders, with photos. They tap Start production, set the completion date, and add shipping details there. Anyone with the link can update statuses, so share it only with the factory.', '把这个私密链接发给工厂。无需登录，只显示已批准的订单和图片。工厂可在页面上开始生产、填写完成日期和物流信息。任何有链接的人都能更新状态，请只发给工厂。')}</p>
             {factoryUrl ? (
               <div className="flex flex-wrap items-center gap-2">
                 <code className="flex-1 min-w-[200px] text-xs bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-2 text-gray-700 break-all">{factoryUrl}</code>
-                <button type="button" onClick={copyFactoryLink} className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{linkCopied ? 'Copied' : 'Copy link'}</button>
-                <a href={factoryUrl} target="_blank" rel="noreferrer" className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-200 text-gray-700">Preview</a>
-                <button type="button" onClick={resetFactoryLink} className="text-xs text-gray-400 hover:text-red-600">Reset link</button>
+                <button type="button" onClick={copyFactoryLink} className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{linkCopied ? t('Copied', '已复制') : t('Copy link', '复制链接')}</button>
+                <a href={factoryUrl} target="_blank" rel="noreferrer" className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-200 text-gray-700">{t('Preview', '预览')}</a>
+                <button type="button" onClick={resetFactoryLink} className="text-xs text-gray-400 hover:text-red-600">{t('Reset link', '重置链接')}</button>
               </div>
-            ) : <p className="text-xs text-gray-500">The link is not available yet. Reload the page.</p>}
+            ) : <p className="text-xs text-gray-500">{t('The link is not available yet. Reload the page.', '链接暂不可用，请刷新页面。')}</p>}
           </div>
           <RunStages runs={runs} show={['ordered']} mode="team" imageFor={imageFor} factoryNames={factoryNames}
-            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} />
+            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} />
         </section>
       )}
 
@@ -537,11 +553,11 @@ export default function ProductionContent() {
       {tab === 'making' && (
         <section aria-label="In production and shipping">
           <RunStages runs={runs} show={['production', 'shipped']} mode="team" imageFor={imageFor} factoryNames={factoryNames}
-            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} />
+            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} />
           {receivedRuns.length > 0 && (
             <div className="mt-3">
               <button type="button" onClick={() => setShowReceived(v => !v)} className="text-xs font-semibold text-gray-500 hover:text-gray-800">
-                {showReceived ? 'Hide recently received' : `Recently received (${receivedRuns.length})`}
+                {showReceived ? t('Hide recently received', '隐藏最近收货') : t(`Recently received (${receivedRuns.length})`, '最近收货')}
               </button>
               {showReceived && (
                 <div className="mt-2 flex flex-col gap-1.5">
@@ -549,15 +565,15 @@ export default function ProductionContent() {
                     <div key={run.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-white border border-gray-100 rounded-lg px-3 py-2 text-xs text-gray-600">
                       <span className="font-semibold text-gray-800 flex-1 min-w-0 break-words">{run.product}</span>
                       <span>{run.lines.map(l => `${l.variant ? l.variant + ' ' : ''}×${l.qty}`).join(' · ')}</span>
-                      <span>Received {shortDate(run.lines[0].receivedDate)}</span>
-                      <button type="button" onClick={() => updateRun(run.lines.map(l => l.id), { stage: 'shipped' })} className="font-semibold text-gray-500 hover:text-gray-800 underline">Undo</button>
+                      <span>{t('Received', '已收货')} {dt(run.lines[0].receivedDate)}</span>
+                      <button type="button" onClick={() => updateRun(run.lines.map(l => l.id), { stage: 'shipped' })} className="font-semibold text-gray-500 hover:text-gray-800 underline">{t('Undo', '撤销')}</button>
                     </div>
                   ))}
                 </div>
               )}
             </div>
           )}
-          <p className="text-xs text-gray-400 mt-3">Marking an order Received closes it here. Stock counts still come from Shopify, so receive the shipment there as usual.</p>
+          <p className="text-xs text-gray-400 mt-3">{t('Marking an order Received closes it here. Stock counts still come from Shopify, so receive the shipment there as usual.', '标记“已收货”后订单在此关闭。库存数量仍来自 Shopify，请照常在 Shopify 收货。')}</p>
         </section>
       )}
 
@@ -568,8 +584,8 @@ export default function ProductionContent() {
         {/* One toolbar: which list (the only coloured part), then filters and settings in quiet grey. */}
         <div className="bg-white border border-gray-200 rounded-2xl mb-4">
           <div className="flex flex-wrap items-center gap-x-1 gap-y-2 px-2 pt-1 border-b border-gray-100">
-            {([['now', 'Make now', nowCount, 'bg-orange-100 text-orange-700'], ['next', 'Running low', nextCount, 'bg-amber-100 text-amber-800'],
-              ['all', 'All products', null, ''], ['later', 'Saved for later', laterCount, 'bg-sky-100 text-sky-800']] as const).map(([v, l, n, chip]) => {
+            {([['now', t('Make now', '立即生产'), nowCount, 'bg-orange-100 text-orange-700'], ['next', t('Running low', '库存偏低'), nextCount, 'bg-amber-100 text-amber-800'],
+              ['all', t('All products', '全部产品'), null, ''], ['later', t('Saved for later', '留待以后'), laterCount, 'bg-sky-100 text-sky-800']] as [typeof view, string, number | null, string][]).map(([v, l, n, chip]) => {
               const active = view === v && !search;
               return (
                 <button key={v} type="button" onClick={() => { setView(v); setSearch(''); }} aria-pressed={active}
@@ -579,7 +595,7 @@ export default function ProductionContent() {
                 </button>
               );
             })}
-            <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search product or factory name"
+            <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={t('Search product or factory name', '搜索产品或工厂名称')}
               aria-label="Search product or factory name"
               className="ml-auto flex-1 min-w-[180px] max-w-sm text-sm bg-gray-50 border border-gray-200 rounded-lg px-3 py-1.5 mb-1.5 focus:outline-none focus:border-gray-400 focus:bg-white" />
           </div>
@@ -589,16 +605,16 @@ export default function ProductionContent() {
                 {['all', ...categories].map(c => (
                   <button key={c} type="button" onClick={() => setCategory(c)} aria-pressed={category === c}
                     className={`text-xs px-2.5 py-1 rounded-md ${category === c ? 'bg-gray-800 text-white font-semibold' : 'text-gray-600 hover:bg-gray-100'}`}>
-                    {c === 'all' ? 'All types' : c}
+                    {c === 'all' ? t('All types', '全部类别') : zh && TYPE_ZH[c.toLowerCase()] ? `${c} ${TYPE_ZH[c.toLowerCase()]}` : c}
                   </button>
                 ))}
               </div>
             )}
             <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
-              <Picker label="Pace" value={has30 ? paceMode : '90'} onChange={setPaceMode}
-                options={has30 ? [{ v: '30', l: 'Last 30 days' }, { v: '90', l: 'Last 90 days' }] : [{ v: '90', l: 'Last 90 days' }]} />
-              <Picker label="Make enough for" value={target} onChange={setTarget} options={[{ v: '60', l: '60 days' }, { v: '90', l: '90 days' }]} />
-              <Picker label="Sort" value={sort} onChange={setSort} options={[{ v: 'most', l: 'Most critical' }, { v: 'least', l: 'Least critical' }, { v: 'name', l: 'A to Z' }]} />
+               <Picker label={t('Pace', '销售速度')} value={has30 ? paceMode : '90'} onChange={setPaceMode}
+                options={has30 ? [{ v: '30', l: t('Last 30 days', '近30天') }, { v: '90', l: t('Last 90 days', '近90天') }] : [{ v: '90', l: t('Last 90 days', '近90天') }]} />
+              <Picker label={t('Make enough for', '备货天数')} value={target} onChange={setTarget} options={[{ v: '60', l: t('60 days', '60天') }, { v: '90', l: t('90 days', '90天') }]} />
+              <Picker label={t('Sort', '排序')} value={sort} onChange={setSort} options={[{ v: 'most', l: t('Most critical', '最紧急') }, { v: 'least', l: t('Least critical', '最不紧急') }, { v: 'name', l: t('A to Z', '按名称') }]} />
             </div>
           </div>
         </div>
@@ -606,18 +622,18 @@ export default function ProductionContent() {
         {status === 'ok' && dueCount > 0 && view !== 'now' && !search && (
           <button type="button" onClick={() => setView('now')}
             className="w-full text-left mb-3 bg-violet-50 border border-violet-200 rounded-xl px-4 py-2.5 text-sm text-violet-900">
-            <b>{dueCount} saved {dueCount === 1 ? 'product is' : 'products are'} back in season.</b> See {dueCount === 1 ? 'it' : 'them'} in Make now.
+            <b>{dueCount} saved {dueCount === 1 ? 'product is' : 'products are'} back in season.</b> See {dueCount === 1 ? 'it' : 'them'} in Make now.{zh && ` ${dueCount} 个留待以后的产品已到季节，请在“立即生产”查看。`}
           </button>
         )}
-        {status === 'loading' && <p className="text-sm text-gray-400 py-10 text-center">Loading stock from Shopify…</p>}
+        {status === 'loading' && <p className="text-sm text-gray-400 py-10 text-center">{t('Loading stock from Shopify…', '正在从 Shopify 加载库存…')}</p>}
         {status === 'error' && (
           <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-700">
-            Stock levels could not be loaded from Shopify. Reload the page in a minute. Orders above are still up to date.
+            {t('Stock levels could not be loaded from Shopify. Reload the page in a minute. Orders above are still up to date.', '无法从 Shopify 加载库存，请稍后刷新。订单信息仍是最新的。')}
           </div>
         )}
         {status === 'ok' && shown.length === 0 && (
           <p className="text-sm text-gray-500 py-10 text-center bg-white border border-gray-100 rounded-2xl">
-            {search ? 'No product matches that search.' : view === 'now' ? 'Nothing urgent. Everything selling is covered by stock, a request or an open order.' : view === 'later' ? 'Nothing saved for later. Use “Save for later” on any product card to park it until its season.' : 'Nothing in this list.'}
+            {search ? t('No product matches that search.', '没有匹配的产品。') : view === 'now' ? t('Nothing urgent. Everything selling is covered by stock, a request or an open order.', '没有紧急项目。在售产品都有库存、申请或在途订单。') : view === 'later' ? t('Nothing saved for later. Use “Save for later” on any product card to park it until its season.', '没有留待以后的产品。可在产品卡片上点“留待以后”，到季节再提醒。') : t('Nothing in this list.', '此列表为空。')}
           </p>
         )}
 
@@ -625,8 +641,8 @@ export default function ProductionContent() {
         <div key={sec.title || 'one'} className="mb-6">
         {sec.title && (
           <h3 className="flex items-center gap-2 text-sm font-bold text-gray-900 uppercase tracking-wide mb-2.5 pb-1.5 border-b border-gray-200">
-            {sec.title}
-            <span className="text-xs font-semibold normal-case tracking-normal text-gray-500">{sec.list.length} {sec.list.length === 1 ? 'product' : 'products'}</span>
+            {zh && TYPE_ZH[sec.title.toLowerCase()] ? `${sec.title} ${TYPE_ZH[sec.title.toLowerCase()]}` : sec.title}
+            <span className="text-xs font-semibold normal-case tracking-normal text-gray-500">{sec.list.length} {sec.list.length === 1 ? 'product' : 'products'}{zh && ` ${sec.list.length}个产品`}</span>
           </h3>
         )}
         <div className="flex gap-4 items-start">
@@ -643,24 +659,24 @@ export default function ProductionContent() {
                   <Photo url={g.imageUrl} name={g.product} size={88} onOpen={() => setZoom({ url: g.imageUrl, name: g.product })} />
                   <div className="min-w-0 flex-1">
                     <h4 className="text-base font-bold text-gray-900 leading-snug break-words">{g.product}</h4>
-                    <p className="text-xs text-gray-400 mt-0.5">{g.category}</p>
+                    <p className="text-xs text-gray-400 mt-0.5">{zh && TYPE_ZH[g.category.toLowerCase()] ? `${g.category} ${TYPE_ZH[g.category.toLowerCase()]}` : g.category}</p>
                     {editing ? (
                       <form onSubmit={e => { e.preventDefault(); saveFactoryName(g.key); }} className="flex items-center gap-1.5 mt-1.5">
                         <input autoFocus value={factoryDraft} onChange={e => setFactoryDraft(e.target.value)} onBlur={() => saveFactoryName(g.key)}
-                          placeholder="What the factory calls it" aria-label={`Factory name for ${g.product}`}
+                          placeholder={t('What the factory calls it', '工厂对它的叫法')} aria-label={`Factory name for ${g.product}`}
                           className="flex-1 min-w-0 text-sm border border-amber-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-amber-200" />
-                        <button type="submit" className="text-xs font-bold px-2.5 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Save</button>
+                        <button type="submit" className="text-xs font-bold px-2.5 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Save', '保存')}</button>
                       </form>
                     ) : (
                       <button type="button" onClick={() => { setEditFactory(g.key); setFactoryDraft(fname || ''); }}
                         className={`mt-1.5 text-xs rounded-lg px-2 py-1 text-left ${fname ? 'bg-amber-50 border border-amber-200 text-amber-900' : 'border border-dashed border-gray-300 text-gray-500 hover:border-gray-500'}`}>
-                        {fname ? <>Factory name: <b>{fname}</b> <span className="text-amber-600">· edit</span></> : '+ Add the factory’s name for this'}
+                        {fname ? <>{t('Factory name', '工厂名称')}: <b>{fname}</b> <span className="text-amber-600">· {t('edit', '修改')}</span></> : t('+ Add the factory’s name for this', '添加工厂名称')}
                       </button>
                     )}
                     {!seasonal[g.key] && seasonForm !== g.key && (
                       <button type="button" onClick={() => { setSeasonForm(g.key); setSeasonDate(plusDays(90)); setSeasonNote(''); }}
                         className="mt-1.5 ml-1.5 text-xs rounded-lg px-2 py-1 border border-dashed border-gray-300 text-gray-500 hover:border-gray-500">
-                        Save for later
+                        {t('Save for later', '留待以后')}
                       </button>
                     )}
                   </div>
@@ -669,29 +685,29 @@ export default function ProductionContent() {
                 {seasonal[g.key] && seasonForm !== g.key && (
                   <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-violet-50 border border-violet-200 px-3 py-2 text-sm text-violet-900">
                     <span className="flex-1 min-w-[160px]">
-                      <b>{isDue(g) ? 'Back in season' : `Saved until ${shortDate(seasonal[g.key].until)}`}</b>
-                      {isDue(g) && ` · reminder set for ${shortDate(seasonal[g.key].until)}`}
+                      <b>{isDue(g) ? t('Back in season', '已到季节') : `${t('Saved until', '留待至')} ${dt(seasonal[g.key].until)}`}</b>
+                      {isDue(g) && ` · ${t('reminder set for', '提醒日期')} ${dt(seasonal[g.key].until)}`}
                       {seasonal[g.key].note && ` · ${seasonal[g.key].note}`}
                     </span>
                     <button type="button" onClick={() => { setSeasonForm(g.key); setSeasonDate(isDue(g) ? plusDays(90) : seasonal[g.key].until); setSeasonNote(seasonal[g.key].note); }}
-                      className="text-xs font-semibold text-violet-700 hover:text-violet-900">{isDue(g) ? 'Save for later again' : 'Change'}</button>
+                      className="text-xs font-semibold text-violet-700 hover:text-violet-900">{isDue(g) ? t('Save for later again', '再次留待以后') : t('Change', '修改')}</button>
                     <button type="button" onClick={() => saveSeason(g.key, '', '')}
-                      className="text-xs font-semibold text-violet-700 hover:text-violet-900">{isDue(g) ? 'Clear reminder' : 'Bring back now'}</button>
+                      className="text-xs font-semibold text-violet-700 hover:text-violet-900">{isDue(g) ? t('Clear reminder', '清除提醒') : t('Bring back now', '现在恢复')}</button>
                   </div>
                 )}
                 {seasonForm === g.key && (
                   <form onSubmit={e => { e.preventDefault(); if (seasonDate) saveSeason(g.key, seasonDate, seasonNote); }}
                     className="mt-3 flex flex-wrap items-end gap-2 rounded-lg bg-violet-50 border border-violet-200 px-3 py-2.5">
                     <label className="text-xs font-semibold text-gray-700 flex flex-col gap-1">
-                      Remind us to reorder on
+                      {t('Remind us to reorder on', '提醒下单日期')}
                       <input type="date" required min={plusDays(1)} value={seasonDate} onChange={e => setSeasonDate(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
                     </label>
                     <label className="text-xs font-semibold text-gray-700 flex flex-col gap-1 flex-1 min-w-[140px]">
-                      Note (optional)
+                      {t('Note (optional)', '备注（可选）')}
                       <input type="text" value={seasonNote} onChange={e => setSeasonNote(e.target.value)} placeholder="Summer 2027" maxLength={120} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
                     </label>
-                    <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Save</button>
-                    <button type="button" onClick={() => setSeasonForm(null)} className="text-sm px-2 py-2 text-gray-500">Cancel</button>
+                    <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Save', '保存')}</button>
+                    <button type="button" onClick={() => setSeasonForm(null)} className="text-sm px-2 py-2 text-gray-500">{t('Cancel', '取消')}</button>
                   </form>
                 )}
 
@@ -706,23 +722,23 @@ export default function ProductionContent() {
                           <input type="checkbox" checked={on} onChange={e => setPick(r.key, { on: e.target.checked, qty: e.target.checked && qty === 0 ? 10 : qty })}
                             className="w-5 h-5 mt-0.5 shrink-0 accent-violet-600" aria-label={`Include ${r.variant || r.product} in this order`} />
                           <span className="min-w-0">
-                            <span className="block text-sm font-semibold text-gray-900 break-words">{r.variant || 'One size'}</span>
+                            <span className="block text-sm font-semibold text-gray-900 break-words">{r.variant || t('One size', '均码')}</span>
                             <span className="block text-xs text-gray-500">
-                              {r.currentStock.toLocaleString()} on hand
-                              {r.pace > 0 ? ` · sells ${Math.max(1, Math.round(r.pace * 30))}/mo` : ''}
-                              {r.cover !== null && r.currentStock > 0 ? ` · ${Math.round(r.cover)} days left` : ''}
+                              {r.currentStock.toLocaleString()} {t('on hand', '库存')}
+                              {r.pace > 0 ? ` · ${t('sells', '月销')} ${Math.max(1, Math.round(r.pace * 30))}/mo` : ''}
+                              {r.cover !== null && r.currentStock > 0 ? ` · ${Math.round(r.cover)} ${t('days left', '天可售')}` : ''}
                             </span>
                             <span className="flex items-center gap-1.5 flex-wrap mt-1">
-                              {r.priority && <span className="text-xs font-bold rounded-full px-2 py-0.5 bg-orange-500 text-white">Priority</span>}
-                              {r.addOn && <span className="text-xs font-semibold rounded-full px-2 py-0.5 bg-gray-100 text-gray-600">Same run</span>}
-                              <span className="text-xs font-semibold rounded-full px-2 py-0.5" style={{ background: lv.bg, color: lv.text }}>{lv.label}</span>
-                              {r.incoming > 0 && <span className="text-xs font-semibold rounded-full px-2 py-0.5 bg-violet-100 text-violet-700">{r.incoming.toLocaleString()} requested or on order</span>}
-                              {r.incoming > 0 && r.suggested > 0 && <span className="text-xs font-semibold rounded-full px-2 py-0.5 border border-orange-300 text-orange-700">Selling faster: {r.suggested.toLocaleString()} more needed</span>}
+                              {r.priority && <span className="text-xs font-bold rounded-full px-2 py-0.5 bg-orange-500 text-white">{t('Priority', '优先')}</span>}
+                              {r.addOn && <span className="text-xs font-semibold rounded-full px-2 py-0.5 bg-gray-100 text-gray-600">{t('Same run', '同批生产')}</span>}
+                              <span className="text-xs font-semibold rounded-full px-2 py-0.5" style={{ background: lv.bg, color: lv.text }}>{t(lv.label, LEVEL_ZH[r.level])}</span>
+                              {r.incoming > 0 && <span className="text-xs font-semibold rounded-full px-2 py-0.5 bg-violet-100 text-violet-700">{r.incoming.toLocaleString()} {t('requested or on order', '已申请或在途')}</span>}
+                              {r.incoming > 0 && r.suggested > 0 && <span className="text-xs font-semibold rounded-full px-2 py-0.5 border border-orange-300 text-orange-700">{t(`Selling faster: ${r.suggested.toLocaleString()} more needed`, `销售加快，还需${r.suggested.toLocaleString()}件`)}</span>}
                             </span>
                           </span>
                         </label>
                         <div className="flex items-center gap-1 ml-auto">
-                          <button type="button" onClick={() => togglePin(r.key)} title={r.pinned ? 'Remove priority flag' : 'Flag as a priority request'}
+                          <button type="button" onClick={() => togglePin(r.key)} title={r.pinned ? t('Remove priority flag', '取消优先') : t('Flag as a priority request', '标为优先')}
                             aria-pressed={r.pinned} aria-label={r.pinned ? 'Remove priority flag' : 'Flag as a priority request'}
                             className={`w-9 h-9 rounded-lg text-base ${r.pinned ? 'bg-orange-100 text-orange-600' : 'text-gray-300 hover:text-orange-500 hover:bg-gray-50'}`}>
                             {r.pinned ? '★' : '☆'}
@@ -734,7 +750,7 @@ export default function ProductionContent() {
                               className="w-14 h-9 text-center text-sm font-bold text-gray-900 border-x border-gray-200 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" />
                             <button type="button" onClick={() => setPick(r.key, { on: true, qty: qty + 10 })} className="w-9 h-9 text-lg text-gray-600 hover:bg-gray-50 rounded-r-lg" aria-label="10 more">+</button>
                           </div>
-                          <button type="button" onClick={() => skipVariant(r)} title="Not reordering this one" aria-label={`Stop suggesting ${r.variant || r.product}`}
+                          <button type="button" onClick={() => skipVariant(r)} title={t('Not reordering this one', '不再补货')} aria-label={`Stop suggesting ${r.variant || r.product}`}
                             className="w-8 h-9 text-gray-300 hover:text-red-500">✕</button>
                         </div>
                       </div>
@@ -745,30 +761,30 @@ export default function ProductionContent() {
                 {visibleRows(g).length < g.rows.length && (
                   <button type="button" onClick={() => setExpanded(prev => new Set(prev).add(g.key))}
                     className="mt-2 text-xs font-semibold text-violet-700 hover:text-violet-900">
-                    + Show {g.rows.length - visibleRows(g).length} healthy {g.rows.length - visibleRows(g).length === 1 ? 'option' : 'options'}
+                    + {t(`Show ${g.rows.length - visibleRows(g).length} healthy ${g.rows.length - visibleRows(g).length === 1 ? 'option' : 'options'}`, `显示${g.rows.length - visibleRows(g).length}个库存充足的规格`)}
                   </button>
                 )}
                 {expanded.has(g.key) && g.rows.some(needsLook) && g.rows.some(r => !needsLook(r)) && (
                   <button type="button" onClick={() => setExpanded(prev => { const n = new Set(prev); n.delete(g.key); return n; })}
                     className="mt-2 text-xs font-semibold text-violet-700 hover:text-violet-900">
-                    Hide healthy options
+                    {t('Hide healthy options', '隐藏库存充足的规格')}
                   </button>
                 )}
 
                 <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-center gap-x-3 gap-y-2">
                   <p className="text-sm text-gray-700 flex-1 min-w-[150px]">
                     {selected.length > 0
-                      ? <><b>{units.toLocaleString()} units</b> across {selected.length} {selected.length === 1 ? 'line' : 'lines'}</>
-                      : <span className="text-gray-400">Tick what to make</span>}
+                      ? <><b>{units.toLocaleString()} units</b> across {selected.length} {selected.length === 1 ? 'line' : 'lines'}{zh && ` 共${units.toLocaleString()}件，${selected.length}个规格`}</>
+                      : <span className="text-gray-400">{t('Tick what to make', '勾选要生产的规格')}</span>}
                   </p>
                   <label className="text-xs text-gray-500 flex items-center gap-1.5">
-                    Need by
+                    {t('Need by', '交货期限')}
                     <input type="date" value={etaByGroup[g.key] ?? plusDays(30)} onChange={e => setEtaByGroup(prev => ({ ...prev, [g.key]: e.target.value }))}
                       className="text-sm border border-gray-200 rounded-lg px-2 py-1.5 text-gray-800" />
                   </label>
                   <button type="button" disabled={selected.length === 0 || savingGroup === g.key || !storeReady} onClick={() => createRun(g)}
                     className="text-sm font-bold px-4 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:bg-gray-200 disabled:text-gray-400">
-                    {savingGroup === g.key ? 'Sending…' : 'Send for approval'}
+                    {savingGroup === g.key ? t('Sending…', '提交中…') : t('Send for approval', '提交批准')}
                   </button>
                 </div>
               </article>
@@ -783,12 +799,13 @@ export default function ProductionContent() {
           <p className="text-xs text-gray-400 mt-4">
             Priority = sold out or under 15 days of stock on a length that sells at least 5 a month, or anything starred. Same run = another length of the same product with 45 days or less.
             When a length is already requested or on order, the quantity shown is only the extra needed at today&apos;s pace. Quantities cover the chosen number of days at the chosen pace, less stock on hand and units already requested or on order, rounded up to the next 10.
+            {zh && <span lang="zh-CN" className="block mt-1">优先 = 月销至少5件的规格已售罄或库存不足15天，或已加星标。同批生产 = 同一产品中库存45天或以下的其他规格。已申请或在途的规格，只显示按当前销售速度还需要的数量。数量 = 所选天数 × 销售速度 − 现有库存 − 已申请或在途数量，向上取整到10。</span>}
           </p>
         )}
       </section>
       )}
 
-      <Lightbox zoom={zoom} caption={zoom && factoryNames[clean(zoom.name)] ? `Factory name: ${factoryNames[clean(zoom.name)]}` : undefined} onClose={() => setZoom(null)} />
+      <Lightbox zoom={zoom} caption={zoom && factoryNames[clean(zoom.name)] ? `${t('Factory name', '工厂名称')}: ${factoryNames[clean(zoom.name)]}` : undefined} onClose={() => setZoom(null)} />
     </div>
   );
 }
