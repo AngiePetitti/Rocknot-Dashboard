@@ -91,11 +91,17 @@ export default function ProductionContent() {
   const [factoryNames, setFactoryNames] = useState<Record<string, string>>({});
   const [pinned, setPinned] = useState<Set<string>>(new Set());
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  // Products saved for a later season, by product key: hidden from the reorder
+  // lists until the date, then brought back with a reminder.
+  const [seasonal, setSeasonal] = useState<Record<string, { until: string; note: string }>>({});
+  const [seasonForm, setSeasonForm] = useState<string | null>(null);
+  const [seasonDate, setSeasonDate] = useState('');
+  const [seasonNote, setSeasonNote] = useState('');
   const [error, setError] = useState('');
 
   const [paceMode, setPaceMode] = useState<'30' | '90'>('30');
   const [target, setTarget] = useState<'60' | '90'>('60');
-  const [view, setView] = useState<'now' | 'next' | 'all'>('now');
+  const [view, setView] = useState<'now' | 'next' | 'all' | 'later'>('now');
   const [sort, setSort] = useState<'most' | 'least' | 'name'>('most');
   const [category, setCategory] = useState('all');
   const [search, setSearch] = useState('');
@@ -133,7 +139,7 @@ export default function ProductionContent() {
   useEffect(() => {
     loadReorders();
     fetch('/api/production', { cache: 'no-store' }).then(r => r.json())
-      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.factoryPath) setFactoryPath(d.factoryPath); })
+      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); })
       .catch(() => {});
     fetch('/api/discontinued', { cache: 'no-store' }).then(r => r.json())
       .then(d => { if (Array.isArray(d?.discontinued)) setSkipped(new Set(d.discontinued.map((x: { product: string; variant: string }) => normKey(x.product, x.variant)))); })
@@ -192,22 +198,33 @@ export default function ProductionContent() {
   }, [inv, skipped, paceMode, target, incomingByKey, pinned]);
 
   const categories = useMemo(() => Array.from(new Set(groups.map(g => g.category))).sort(), [groups]);
-  const nowCount = groups.filter(g => g.hasPriority).length;
-  const nextCount = groups.filter(g => !g.hasPriority && g.hasAddOn).length;
+  const today = todayPst();
+  // Saved for later = has a date still ahead. Due = the date has arrived.
+  const isParked = (g: Group) => !!seasonal[g.key] && seasonal[g.key].until > today;
+  const isDue = (g: Group) => !!seasonal[g.key] && seasonal[g.key].until <= today;
+  const nowCount = groups.filter(g => !isParked(g) && (g.hasPriority || isDue(g))).length;
+  const nextCount = groups.filter(g => !isParked(g) && !isDue(g) && !g.hasPriority && g.hasAddOn).length;
+  const laterCount = groups.filter(isParked).length;
+  const dueCount = groups.filter(isDue).length;
   const shown = useMemo(() => {
     const q = clean(search);
     return groups.filter(g => {
       if (category !== 'all' && g.category !== category) return false;
       if (q) return clean(g.product).includes(q) || clean(factoryNames[g.key] || '').includes(q);
-      if (view === 'now') return g.hasPriority;
-      if (view === 'next') return !g.hasPriority && g.hasAddOn;
+      if (view === 'later') return isParked(g);
+      if (isParked(g)) return false;
+      if (view === 'now') return g.hasPriority || isDue(g);
+      if (view === 'next') return !isDue(g) && !g.hasPriority && g.hasAddOn;
       return true;
     }).sort((a, b) =>
-      sort === 'name' ? a.product.localeCompare(b.product)
+      // Saved for later: soonest season first. Elsewhere, products whose season has arrived lead.
+      view === 'later' && !q ? seasonal[a.key].until.localeCompare(seasonal[b.key].until) || a.product.localeCompare(b.product)
+        : Number(isDue(b)) - Number(isDue(a)) || (sort === 'name' ? a.product.localeCompare(b.product)
         // Most critical = fewest days of stock left; ties go to the faster seller.
-        : ((a.daysLeft - b.daysLeft) || 0) * (sort === 'least' ? -1 : 1) || b.urgency - a.urgency || a.product.localeCompare(b.product)
+        : ((a.daysLeft - b.daysLeft) || 0) * (sort === 'least' ? -1 : 1) || b.urgency - a.urgency || a.product.localeCompare(b.product))
     ).slice(0, search || view !== 'all' ? 400 : 150);
-  }, [groups, view, category, search, factoryNames, sort]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groups, view, category, search, factoryNames, sort, seasonal, today]);
   // With "All types" chosen the cards are listed under their product type.
   const sections = useMemo(() => {
     if (category !== 'all') return [{ title: '', list: shown }];
@@ -328,6 +345,17 @@ export default function ProductionContent() {
       const res = await fetch('/api/production', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productKey, factoryName: name }) });
       if (!res.ok) throw new Error();
     } catch { setError('The factory name did not save. Try again.'); }
+  }
+
+  // until = a date saves the product for that season; '' brings it back.
+  async function saveSeason(productKey: string, until: string, note: string) {
+    setSeasonForm(null);
+    const before = seasonal;
+    setSeasonal(prev => { const n = { ...prev }; if (until) n[productKey] = { until, note: note.trim() }; else delete n[productKey]; return n; });
+    try {
+      const res = await fetch('/api/production', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seasonKey: productKey, until, note }) });
+      if (!res.ok) throw new Error();
+    } catch { setSeasonal(before); setError('That did not save. Try again.'); }
   }
 
   async function togglePin(key: string) {
@@ -546,7 +574,7 @@ export default function ProductionContent() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 mb-3">
-          {([['now', `Make now (${nowCount})`], ['next', `Running low (${nextCount})`], ['all', 'All products']] as const).map(([v, l]) => (
+          {([['now', `Make now (${nowCount})`], ['next', `Running low (${nextCount})`], ['all', 'All products'], ['later', `Saved for later (${laterCount})`]] as const).map(([v, l]) => (
             <button key={v} type="button" onClick={() => { setView(v); setSearch(''); }}
               className={`text-sm font-semibold px-3.5 py-2 rounded-full border ${view === v && !search ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
               {l}
@@ -567,6 +595,12 @@ export default function ProductionContent() {
           </div>
         )}
 
+        {status === 'ok' && dueCount > 0 && view !== 'now' && !search && (
+          <button type="button" onClick={() => setView('now')}
+            className="w-full text-left mb-3 bg-violet-50 border border-violet-200 rounded-xl px-4 py-2.5 text-sm text-violet-900">
+            <b>{dueCount} saved {dueCount === 1 ? 'product is' : 'products are'} back in season.</b> See {dueCount === 1 ? 'it' : 'them'} in Make now.
+          </button>
+        )}
         {status === 'loading' && <p className="text-sm text-gray-400 py-10 text-center">Loading stock from Shopify…</p>}
         {status === 'error' && (
           <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-700">
@@ -575,7 +609,7 @@ export default function ProductionContent() {
         )}
         {status === 'ok' && shown.length === 0 && (
           <p className="text-sm text-gray-500 py-10 text-center bg-white border border-gray-100 rounded-2xl">
-            {search ? 'No product matches that search.' : view === 'now' ? 'Nothing urgent. Everything selling is covered by stock, a request or an open order.' : 'Nothing in this list.'}
+            {search ? 'No product matches that search.' : view === 'now' ? 'Nothing urgent. Everything selling is covered by stock, a request or an open order.' : view === 'later' ? 'Nothing saved for later. Use “Save for later” on any product card to park it until its season.' : 'Nothing in this list.'}
           </p>
         )}
 
@@ -615,8 +649,43 @@ export default function ProductionContent() {
                         {fname ? <>Factory name: <b>{fname}</b> <span className="text-amber-600">· edit</span></> : '+ Add the factory’s name for this'}
                       </button>
                     )}
+                    {!seasonal[g.key] && seasonForm !== g.key && (
+                      <button type="button" onClick={() => { setSeasonForm(g.key); setSeasonDate(plusDays(90)); setSeasonNote(''); }}
+                        className="mt-1.5 ml-1.5 text-xs rounded-lg px-2 py-1 border border-dashed border-gray-300 text-gray-500 hover:border-gray-500">
+                        Save for later
+                      </button>
+                    )}
                   </div>
                 </div>
+
+                {seasonal[g.key] && seasonForm !== g.key && (
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-violet-50 border border-violet-200 px-3 py-2 text-sm text-violet-900">
+                    <span className="flex-1 min-w-[160px]">
+                      <b>{isDue(g) ? 'Back in season' : `Saved until ${shortDate(seasonal[g.key].until)}`}</b>
+                      {isDue(g) && ` · reminder set for ${shortDate(seasonal[g.key].until)}`}
+                      {seasonal[g.key].note && ` · ${seasonal[g.key].note}`}
+                    </span>
+                    <button type="button" onClick={() => { setSeasonForm(g.key); setSeasonDate(isDue(g) ? plusDays(90) : seasonal[g.key].until); setSeasonNote(seasonal[g.key].note); }}
+                      className="text-xs font-semibold text-violet-700 hover:text-violet-900">{isDue(g) ? 'Save for later again' : 'Change'}</button>
+                    <button type="button" onClick={() => saveSeason(g.key, '', '')}
+                      className="text-xs font-semibold text-violet-700 hover:text-violet-900">{isDue(g) ? 'Clear reminder' : 'Bring back now'}</button>
+                  </div>
+                )}
+                {seasonForm === g.key && (
+                  <form onSubmit={e => { e.preventDefault(); if (seasonDate) saveSeason(g.key, seasonDate, seasonNote); }}
+                    className="mt-3 flex flex-wrap items-end gap-2 rounded-lg bg-violet-50 border border-violet-200 px-3 py-2.5">
+                    <label className="text-xs font-semibold text-gray-700 flex flex-col gap-1">
+                      Remind us to reorder on
+                      <input type="date" required min={plusDays(1)} value={seasonDate} onChange={e => setSeasonDate(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
+                    </label>
+                    <label className="text-xs font-semibold text-gray-700 flex flex-col gap-1 flex-1 min-w-[140px]">
+                      Note (optional)
+                      <input type="text" value={seasonNote} onChange={e => setSeasonNote(e.target.value)} placeholder="Summer 2027" maxLength={120} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
+                    </label>
+                    <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Save</button>
+                    <button type="button" onClick={() => setSeasonForm(null)} className="text-sm px-2 py-2 text-gray-500">Cancel</button>
+                  </form>
+                )}
 
                 <div className="mt-3 flex flex-col divide-y divide-gray-100 border-t border-gray-100">
                   {visibleRows(g).map(r => {
