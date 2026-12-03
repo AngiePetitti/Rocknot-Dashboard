@@ -80,6 +80,10 @@ export async function POST(req: NextRequest) {
     // load() throws on a storage failure, so a quota blip can never be saved
     // back as an empty board.
     const meta = await load();
+    // Factory names, priority stars and saved-for-later are part of planning.
+    if (!Array.isArray(body.planners) && !(await boardAccess(meta.planners)).canPlan) {
+      return NextResponse.json({ error: 'Only the people who plan production can change this' }, { status: 403 });
+    }
     if (typeof body.productKey === 'string' && body.productKey) {
       const name = (body.factoryName || '').trim().slice(0, 120);
       if (name) meta.factoryNames[body.productKey] = name; else delete meta.factoryNames[body.productKey];
