@@ -8,6 +8,7 @@ import type { Role } from '@/src/lib/auth';
 import { normalizeRole } from '@/src/lib/access';
 import { getClient } from '@/src/lib/client';
 import { getKVStrict, setKV } from '@/src/lib/chatStore';
+import { hasPassword } from '@/src/lib/passwordLogin';
 
 const SHEET_ID = (process.env.CALENDAR_SHEET_ID || '').trim();
 const TAB = 'Users';
@@ -30,7 +31,7 @@ const profileAdmins = () => (getClient().startingAdmins ?? []).map(e => e.toLowe
 let profileAdminsSeeded = false;
 
 export interface StoredUser { email: string; role: Role; }
-export interface ListedUser { email: string; role: Role; locked: boolean; source: 'owner' | 'env' | 'sheet'; }
+export interface ListedUser { email: string; role: Role; locked: boolean; source: 'owner' | 'env' | 'sheet'; hasPassword?: boolean; }
 
 function storeConfigured(): boolean {
   return Boolean(SHEET_ID && (process.env.GCP_SERVICE_ACCOUNT_KEY || '').trim());
@@ -139,6 +140,8 @@ export async function listUsers(): Promise<ListedUser[]> {
   for (const u of stored) if (!seen.has(u.email)) { out.push({ ...u, locked: false, source: 'sheet' }); seen.add(u.email); }
   // Until they're copied into the store they can't be edited — shown as locked.
   if (!profileAdminsSeeded) for (const e of profileAdmins()) if (!seen.has(e)) { out.push({ email: e, role: 'admin', locked: true, source: 'env' }); seen.add(e); }
+  // Factory users may have a password sign-in (set by an admin).
+  await Promise.all(out.filter(u => u.role === 'factory').map(async u => { u.hasPassword = await hasPassword(u.email).catch(() => false); }));
   return out.sort((a, b) => (a.role === b.role ? a.email.localeCompare(b.email) : a.role === 'admin' ? -1 : 1));
 }
 

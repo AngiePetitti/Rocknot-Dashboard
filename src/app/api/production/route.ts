@@ -3,6 +3,8 @@ import { isChatStoreConfigured } from '@/src/lib/chatStore';
 import { loadDoc, saveDoc } from '@/src/lib/docStore';
 import { getFactoryToken, resetFactoryToken } from '@/src/lib/factoryLink';
 import { boardAccess, cleanEmails } from '@/src/lib/boardAccess';
+import { getServerSession } from 'next-auth';
+import { authOptions, authConfigured } from '@/src/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,10 +19,31 @@ export const dynamic = 'force-dynamic';
 //                  lists until the date, then brought back as a reminder.
 //   planners     — emails (besides the agency owners) allowed to use steps 1
 //                  and 2: send for approval, approve, decline.
+//   custom       — new arrivals and samples: things to make that are not in
+//                  Shopify yet, so no selling pace can suggest them. Planners
+//                  add them by hand; they wait in Needs ordering until sent
+//                  for approval.
 const DOC = 'production_board';
 
+interface CustomItem { id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; addedBy: string; addedAt: string }
+
+function readCustom(v: unknown): CustomItem[] {
+  if (!Array.isArray(v)) return [];
+  const out: CustomItem[] = [];
+  for (const c of v as Partial<CustomItem>[]) {
+    if (!c || typeof c.id !== 'string' || typeof c.name !== 'string' || !c.name.trim()) continue;
+    const lines = (Array.isArray(c.lines) ? c.lines : [])
+      .map(l => ({ option: String(l?.option ?? '').trim().slice(0, 80), qty: Math.max(0, Math.round(Number(l?.qty) || 0)) }))
+      .filter(l => l.qty > 0).slice(0, 30);
+    if (lines.length === 0) continue;
+    out.push({ id: c.id, kind: c.kind === 'sample' ? 'sample' : 'new', name: c.name.trim().slice(0, 120), note: typeof c.note === 'string' ? c.note.trim().slice(0, 300) : '', lines,
+      addedBy: typeof c.addedBy === 'string' ? c.addedBy : '', addedAt: typeof c.addedAt === 'string' ? c.addedAt : '' });
+  }
+  return out;
+}
+
 interface Season { until: string; note: string }
-interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[] }
+interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[] }
 
 function readSeasonal(v: unknown): Record<string, Season> {
   const out: Record<string, Season> = {};
@@ -33,7 +56,7 @@ function readSeasonal(v: unknown): Record<string, Season> {
 
 async function load(): Promise<BoardMeta> {
   const raw = await loadDoc(DOC);
-  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [] };
+  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [] };
   try {
     const parsed = JSON.parse(raw) as Partial<BoardMeta>;
     return {
@@ -41,14 +64,15 @@ async function load(): Promise<BoardMeta> {
       pinned: Array.isArray(parsed.pinned) ? parsed.pinned.filter(p => typeof p === 'string') : [],
       seasonal: readSeasonal(parsed.seasonal),
       planners: cleanEmails(parsed.planners),
+      custom: readCustom(parsed.custom),
     };
   } catch {
-    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [] };
+    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [] };
   }
 }
 
 export async function GET() {
-  if (!isChatStoreConfigured()) return NextResponse.json({ configured: false, factoryNames: {}, pinned: [], seasonal: {} });
+  if (!isChatStoreConfigured()) return NextResponse.json({ configured: false, factoryNames: {}, pinned: [], seasonal: {}, custom: [] });
   try {
     // The factory's private link (created the first time the board loads).
     const factoryToken = await getFactoryToken(true).catch(() => null);
@@ -63,7 +87,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Storage not configured' }, { status: 500 });
-  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[] };
+  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string };
   try {
     body = await req.json();
   } catch {
@@ -91,6 +115,15 @@ export async function POST(req: NextRequest) {
       const set = new Set(meta.pinned);
       if (body.pinned) set.add(body.pinKey); else set.delete(body.pinKey);
       meta.pinned = Array.from(set);
+    } else if (body.custom && typeof body.custom === 'object') {
+      // Add a new arrival or sample (or replace one, when its id is given).
+      const session = authConfigured() ? await getServerSession(authOptions) : null;
+      const id = typeof body.custom.id === 'string' && body.custom.id ? body.custom.id : `c_${Date.now().toString(36)}`;
+      const [item] = readCustom([{ ...body.custom, id, addedBy: session?.user?.email?.split('@')[0] || '', addedAt: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }) }]);
+      if (!item) return NextResponse.json({ error: 'A name and at least one quantity are required' }, { status: 400 });
+      meta.custom = [...meta.custom.filter(c => c.id !== id), item];
+    } else if (typeof body.removeCustom === 'string' && body.removeCustom) {
+      meta.custom = meta.custom.filter(c => c.id !== body.removeCustom);
     } else if (Array.isArray(body.planners)) {
       if (!(await boardAccess(meta.planners)).canManage) return NextResponse.json({ error: 'Only the owner can change this' }, { status: 403 });
       meta.planners = cleanEmails(body.planners);

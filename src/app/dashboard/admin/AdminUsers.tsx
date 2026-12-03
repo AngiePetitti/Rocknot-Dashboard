@@ -5,7 +5,7 @@ import Card from '@/src/components/ui/Card';
 
 import { ROLE_LABELS, ROLE_HELP, type Role } from '@/src/lib/access';
 
-interface ListedUser { email: string; role: Role; locked: boolean; source: 'owner' | 'env' | 'sheet'; }
+interface ListedUser { email: string; role: Role; locked: boolean; source: 'owner' | 'env' | 'sheet'; hasPassword?: boolean; }
 
 export default function AdminUsers({ currentEmail }: { currentEmail: string }) {
   const [users, setUsers] = useState<ListedUser[]>([]);
@@ -43,6 +43,13 @@ export default function AdminUsers({ currentEmail }: { currentEmail: string }) {
   };
   const changeRole = (email: string, role: Role) =>
     apply(() => fetch(`/api/admin/users/${encodeURIComponent(email)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) }));
+  // Factory users sign in with email + a password set here (Google is blocked in China).
+  const setPassword = (u: ListedUser) => {
+    const pw = window.prompt(`${u.hasPassword ? 'New password' : 'Password'} for ${u.email} (at least 8 characters). They sign in with this email and password instead of Google. Leave empty to remove the password.`);
+    if (pw === null) return;
+    if (pw && pw.length < 8) { setError('Password must be at least 8 characters'); return; }
+    apply(() => fetch(`/api/admin/users/${encodeURIComponent(u.email)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) }));
+  };
   const remove = (email: string) => {
     if (!confirm(`Remove ${email}? They'll lose access on their next sign-in.`)) return;
     apply(() => fetch(`/api/admin/users/${encodeURIComponent(email)}`, { method: 'DELETE' }));
@@ -84,6 +91,7 @@ export default function AdminUsers({ currentEmail }: { currentEmail: string }) {
                 <div className="w-8 h-8 rounded-full bg-violet-100 text-violet-700 text-xs font-bold flex items-center justify-center shrink-0">{u.email.charAt(0).toUpperCase()}</div>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-gray-800 truncate">{u.email}{u.email === currentEmail && <span className="text-gray-400 font-normal"> (you)</span>}</p>
+                  {u.role === 'factory' && <p className="text-[10px] text-gray-500">{u.hasPassword ? 'Signs in with email + password (no Google needed)' : 'No password yet. Set one so they can sign in without Google.'}</p>}
                   {u.locked && <p className="text-[10px] text-gray-400">{u.source === 'owner' ? 'Agency owner — permanent' : 'Permanent admin (set in env) — manage in Vercel'}</p>}
                 </div>
                 {u.locked ? (
@@ -97,6 +105,7 @@ export default function AdminUsers({ currentEmail }: { currentEmail: string }) {
                       <option value="factory">{ROLE_LABELS.factory}</option>
                       <option value="admin">Admin</option>
                     </select>
+                    {u.role === 'factory' && <button onClick={() => setPassword(u)} disabled={busy} className="text-xs text-violet-700 hover:text-violet-900 font-semibold whitespace-nowrap">{u.hasPassword ? 'Change password' : 'Set password'}</button>}
                     <button onClick={() => remove(u.email)} disabled={busy} className="text-xs text-red-500 hover:text-red-700 font-medium">Remove</button>
                   </>
                 )}
