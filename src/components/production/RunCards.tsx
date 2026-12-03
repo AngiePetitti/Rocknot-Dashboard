@@ -144,7 +144,8 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
             </div>
             <p className="text-xs text-gray-600 mb-2.5">{meta.hint}</p>
             {col.length === 0 && <p className="text-sm text-gray-500 py-4 text-center">{meta.empty}</p>}
-            <div className="flex flex-col gap-2.5">
+            {/* As many cards per row as fit, so a wide panel is not one long stack. */}
+            <div className="grid gap-2.5 items-start" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))' }}>
               {col.map(run => {
                 const ids = run.lines.map(l => l.id);
                 const fname = factoryNames[clean(run.product)];
@@ -195,9 +196,14 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                       )}
                     </div>
 
-                    {lineNote && run.lines.map(l => lineNote(l)).filter(Boolean).map(note => (
-                      <p key={note} className="mt-2 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">{note}</p>
-                    ))}
+                    {(() => {
+                      const notes = lineNote ? run.lines.map(l => lineNote(l)).filter(Boolean) : [];
+                      return notes.length > 0 && (
+                        <div className="mt-2 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5 space-y-0.5">
+                          {notes.map(n => <p key={n}>{n}</p>)}
+                        </div>
+                      );
+                    })()}
 
                     {open === 'start' && (
                       <form onSubmit={e => { e.preventDefault(); onUpdate(ids, { stage: 'production', estCompletion: date }); setForm(null); }}
