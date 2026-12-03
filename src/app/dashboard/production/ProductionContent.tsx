@@ -72,7 +72,7 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
       <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5">
         {options.map(o => (
           <button key={o.v} type="button" onClick={() => onChange(o.v)}
-            className={`text-xs font-semibold px-2.5 py-1 rounded-md ${value === o.v ? 'bg-gray-800 text-white' : 'text-gray-500 hover:text-gray-800'}`}>
+            className={`text-xs font-semibold px-2.5 py-1 rounded-md ${value === o.v ? 'bg-violet-600 text-white' : 'text-gray-500 hover:text-gray-800'}`}>
             {o.l}
           </button>
         ))}
@@ -350,11 +350,11 @@ export default function ProductionContent() {
       <div role="tablist" aria-label="Production steps" className="grid grid-cols-2 lg:grid-cols-4 gap-2 mb-5">
         {TABS.map(t => (
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
-            className={`text-left rounded-xl border px-3 py-2.5 ${tab === t.key ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
-            <span className={`block text-xs ${tab === t.key ? 'text-gray-300' : 'text-gray-400'}`}>Step {t.step}</span>
+            className={`text-left rounded-xl border px-3 py-2.5 ${tab === t.key ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
+            <span className={`block text-xs ${tab === t.key ? 'text-violet-200' : 'text-gray-400'}`}>Step {t.step}</span>
             <span className="flex items-center gap-2">
               <span className="text-sm font-bold leading-tight">{t.label}</span>
-              <span className={`ml-auto text-xs font-bold rounded-full px-2 py-0.5 ${tab === t.key ? 'bg-white text-gray-900' : t.count > 0 && t.key === 'approve' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-700'}`}>{t.count}</span>
+              <span className={`ml-auto text-xs font-bold rounded-full px-2 py-0.5 ${tab === t.key ? 'bg-white text-violet-700' : t.count > 0 && t.key === 'approve' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-700'}`}>{t.count}</span>
             </span>
           </button>
         ))}
@@ -413,7 +413,7 @@ export default function ProductionContent() {
                     <button type="button" onClick={() => removeRun(ids, run.product)}
                       className="text-sm font-semibold px-4 py-2.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50">Decline</button>
                     <button type="button" onClick={() => updateRun(ids, { stage: 'ordered', ...(Object.keys(changed).length ? { qtys: changed } : {}) })}
-                      className="text-sm font-bold px-5 py-2.5 rounded-lg bg-green-600 text-white hover:bg-green-700">Approve</button>
+                      className="text-sm font-bold px-5 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Approve</button>
                   </div>
                 </article>
               );
@@ -431,7 +431,7 @@ export default function ProductionContent() {
             {factoryUrl ? (
               <div className="flex flex-wrap items-center gap-2">
                 <code className="flex-1 min-w-[200px] text-xs bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-2 text-gray-700 break-all">{factoryUrl}</code>
-                <button type="button" onClick={copyFactoryLink} className="text-sm font-bold px-3 py-2 rounded-lg bg-gray-900 text-white">{linkCopied ? 'Copied' : 'Copy link'}</button>
+                <button type="button" onClick={copyFactoryLink} className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{linkCopied ? 'Copied' : 'Copy link'}</button>
                 <a href={factoryUrl} target="_blank" rel="noreferrer" className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-200 text-gray-700">Preview</a>
                 <button type="button" onClick={resetFactoryLink} className="text-xs text-gray-400 hover:text-red-600">Reset link</button>
               </div>
@@ -483,7 +483,7 @@ export default function ProductionContent() {
         <div className="flex flex-wrap items-center gap-2 mb-3">
           {([['now', `Make now (${nowCount})`], ['next', `Running low (${nextCount})`], ['all', 'All products']] as const).map(([v, l]) => (
             <button key={v} type="button" onClick={() => { setView(v); setSearch(''); }}
-              className={`text-sm font-semibold px-3.5 py-2 rounded-full border ${view === v && !search ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
+              className={`text-sm font-semibold px-3.5 py-2 rounded-full border ${view === v && !search ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
               {l}
             </button>
           ))}
@@ -532,7 +532,7 @@ export default function ProductionContent() {
                         <input autoFocus value={factoryDraft} onChange={e => setFactoryDraft(e.target.value)} onBlur={() => saveFactoryName(g.key)}
                           placeholder="What the factory calls it" aria-label={`Factory name for ${g.product}`}
                           className="flex-1 min-w-0 text-sm border border-amber-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-amber-200" />
-                        <button type="submit" className="text-xs font-bold px-2.5 py-2 rounded-lg bg-amber-500 text-white">Save</button>
+                        <button type="submit" className="text-xs font-bold px-2.5 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Save</button>
                       </form>
                     ) : (
                       <button type="button" onClick={() => { setEditFactory(g.key); setFactoryDraft(fname || ''); }}
@@ -552,7 +552,7 @@ export default function ProductionContent() {
                       <div key={r.key} className={`py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 ${r.priority ? 'bg-orange-50/60 -mx-4 px-4' : ''}`}>
                         <label className="flex items-start gap-2.5 min-w-0 flex-1 basis-[190px] cursor-pointer">
                           <input type="checkbox" checked={on} onChange={e => setPick(r.key, { on: e.target.checked, qty: e.target.checked && qty === 0 ? 10 : qty })}
-                            className="w-5 h-5 mt-0.5 shrink-0 accent-gray-900" aria-label={`Include ${r.variant || r.product} in this order`} />
+                            className="w-5 h-5 mt-0.5 shrink-0 accent-violet-600" aria-label={`Include ${r.variant || r.product} in this order`} />
                           <span className="min-w-0">
                             <span className="block text-sm font-semibold text-gray-900 break-words">{r.variant || 'One size'}</span>
                             <span className="block text-xs text-gray-500">
@@ -601,7 +601,7 @@ export default function ProductionContent() {
                       className="text-sm border border-gray-200 rounded-lg px-2 py-1.5 text-gray-800" />
                   </label>
                   <button type="button" disabled={selected.length === 0 || savingGroup === g.key || !storeReady} onClick={() => createRun(g)}
-                    className="text-sm font-bold px-4 py-2.5 rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:bg-gray-200 disabled:text-gray-400">
+                    className="text-sm font-bold px-4 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:bg-gray-200 disabled:text-gray-400">
                     {savingGroup === g.key ? 'Sending…' : 'Send for approval'}
                   </button>
                 </div>

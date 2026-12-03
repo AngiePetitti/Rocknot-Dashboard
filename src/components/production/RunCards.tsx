@@ -200,7 +200,7 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                           When will it be finished?
                           <input type="date" required value={date} onChange={e => setDate(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
                         </label>
-                        <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white">Start</button>
+                        <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Start</button>
                         <button type="button" onClick={() => setForm(null)} className="text-sm px-2 py-2 text-gray-500">Cancel</button>
                       </form>
                     )}
@@ -216,7 +216,7 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                             Expected arrival
                             <input type="date" value={date} onChange={e => setDate(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
                           </label>
-                          <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-sky-600 text-white">Mark shipped</button>
+                          <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Mark shipped</button>
                           <button type="button" onClick={() => setForm(null)} className="text-sm px-2 py-2 text-gray-500">Cancel</button>
                         </div>
                       </form>
@@ -226,15 +226,15 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                       <div className="flex items-center gap-2 mt-2.5">
                         {stage === 'ordered' && (
                           <button type="button" onClick={() => { setForm({ id: run.id, kind: 'start' }); setDate(run.estCompletion || plusDays(21)); }}
-                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-gray-900 text-white hover:bg-gray-700">Start production</button>
+                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Start production</button>
                         )}
                         {stage === 'production' && (
                           <button type="button" onClick={() => { setForm({ id: run.id, kind: 'ship' }); setDate(plusDays(7)); setNote(run.shipping || ''); }}
-                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-gray-900 text-white hover:bg-gray-700">Finished — mark shipped</button>
+                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Finished — mark shipped</button>
                         )}
                         {stage === 'shipped' && mode === 'team' && (
                           <button type="button" onClick={() => onUpdate(ids, { stage: 'received' })}
-                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-green-600 text-white hover:bg-green-700">Received</button>
+                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Received</button>
                         )}
                         {stage === 'shipped' && (
                           <button type="button" onClick={() => { setForm({ id: run.id, kind: 'ship' }); setDate(run.eta || plusDays(7)); setNote(run.shipping || ''); }}
