@@ -121,6 +121,11 @@ export default function ProductionContent() {
   const [showReceived, setShowReceived] = useState(false);
   const [tab, setTab] = useState<'need' | 'approve' | 'factory' | 'making'>('need');
   const [factoryPath, setFactoryPath] = useState<string | null>(null);
+  // Steps 1 and 2 are for the people who plan production (null = not known yet).
+  const [canPlan, setCanPlan] = useState<boolean | null>(null);
+  const [canManage, setCanManage] = useState(false);
+  const [planners, setPlanners] = useState<string[]>([]);
+  const [plannerDraft, setPlannerDraft] = useState<string | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
   // Quantities the approver changed on a request, by line id.
   const [approveQty, setApproveQty] = useState<Record<string, number>>({});
@@ -144,7 +149,9 @@ export default function ProductionContent() {
   useEffect(() => {
     loadReorders();
     fetch('/api/production', { cache: 'no-store' }).then(r => r.json())
-      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); })
+      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath);
+        const plan = d?.canPlan !== false; setCanPlan(plan); setCanManage(Boolean(d?.canManage)); setPlanners(Array.isArray(d?.planners) ? d.planners : []);
+        if (!plan) setTab(tb => tb === 'need' || tb === 'approve' ? 'factory' : tb); })
       .catch(() => {});
     fetch('/api/discontinued', { cache: 'no-store' }).then(r => r.json())
       .then(d => { if (Array.isArray(d?.discontinued)) setSkipped(new Set(d.discontinued.map((x: { product: string; variant: string }) => normKey(x.product, x.variant)))); })
@@ -420,12 +427,24 @@ export default function ProductionContent() {
     } catch { setError('The factory link could not be reset. Try again.'); }
   }
 
-  const TABS = [
+  async function savePlanners() {
+    const list = (plannerDraft || '').split(/[\s,;]+/).map(e => e.toLowerCase().trim()).filter(Boolean);
+    setPlannerDraft(null);
+    try {
+      const res = await fetch('/api/production', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ planners: list }) });
+      const d = await res.json();
+      if (!res.ok) throw new Error();
+      setPlanners(Array.isArray(d?.planners) ? d.planners : list);
+    } catch { setError('That did not save. Try again.'); }
+  }
+
+  const ALL_TABS = [
     { key: 'need' as const,    step: 1, label: t('Needs ordering', '需要下单'),         count: nowCount },
     { key: 'approve' as const, step: 2, label: t('To approve', '待批准'),             count: pendingRuns.length },
     { key: 'factory' as const, step: 3, label: t('Factory queue', '工厂待开工'),            count: queueCount },
     { key: 'making' as const,  step: 4, label: t('In production & shipping', '生产与发货'), count: makingCount },
   ];
+  const TABS = canPlan === false ? ALL_TABS.filter(tb => tb.key !== 'need' && tb.key !== 'approve') : ALL_TABS;
 
   return (
     <div>
@@ -453,7 +472,7 @@ export default function ProductionContent() {
       )}
 
       {/* ── The four steps ── */}
-      <div role="tablist" aria-label="Production steps" className="grid grid-cols-2 lg:grid-cols-4 gap-2 mb-5">
+      <div role="tablist" aria-label="Production steps" className={`grid grid-cols-2 ${TABS.length === 4 ? 'lg:grid-cols-4' : ''} gap-2 ${canManage ? 'mb-2' : 'mb-5'}`}>
         {TABS.map(tb => (
           <button key={tb.key} type="button" role="tab" aria-selected={tab === tb.key} onClick={() => setTab(tb.key)}
             className={`text-left rounded-xl border px-3 py-2.5 ${tab === tb.key ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
@@ -466,8 +485,29 @@ export default function ProductionContent() {
         ))}
       </div>
 
+      {canManage && (
+        <div className="mb-5 text-xs text-gray-500">
+          {plannerDraft === null ? (
+            <p>
+              🔒 {t('Steps 1 and 2 are only for you', '第1、2步仅限你')}{planners.length > 0 ? ` + ${planners.join(', ')}` : ''}. {t('Everyone else on the team sees steps 3 and 4 only.', '其他成员只能看到第3、4步。')}{' '}
+              <button type="button" onClick={() => setPlannerDraft(planners.join(', '))} className="font-semibold text-violet-700 hover:text-violet-900">{t('Change who', '修改名单')}</button>
+            </p>
+          ) : (
+            <form onSubmit={e => { e.preventDefault(); savePlanners(); }} className="flex flex-wrap items-center gap-2">
+              <label className="flex-1 min-w-[240px] flex flex-col gap-1">
+                {t('Login emails that can also use steps 1 and 2 (comma between each)', '可使用第1、2步的登录邮箱（用逗号分隔）')}
+                <input autoFocus type="text" value={plannerDraft} onChange={e => setPlannerDraft(e.target.value)} placeholder="orly@example.com"
+                  className="border border-gray-300 rounded-md px-2 py-1.5 text-sm text-gray-800" />
+              </label>
+              <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Save', '保存')}</button>
+              <button type="button" onClick={() => setPlannerDraft(null)} className="text-sm px-2 py-2 text-gray-500">{t('Cancel', '取消')}</button>
+            </form>
+          )}
+        </div>
+      )}
+
       {/* ── Step 2: requests waiting for approval ── */}
-      {tab === 'approve' && (
+      {tab === 'approve' && canPlan !== false && (
         <section aria-label="Orders to approve">
           <p className="text-sm text-gray-600 mb-3">{t('Requests from the Needs ordering list. Change any quantity, then approve. Approved orders go to the factory queue.', '来自“需要下单”的申请。可修改数量后批准，批准的订单进入工厂待开工。')}</p>
           {pendingRuns.length === 0 && (
@@ -545,7 +585,7 @@ export default function ProductionContent() {
             ) : <p className="text-xs text-gray-500">{t('The link is not available yet. Reload the page.', '链接暂不可用，请刷新页面。')}</p>}
           </div>
           <RunStages runs={runs} show={['ordered']} mode="team" imageFor={imageFor} factoryNames={factoryNames}
-            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} />
+            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} canPlan={canPlan !== false} />
         </section>
       )}
 
@@ -553,7 +593,7 @@ export default function ProductionContent() {
       {tab === 'making' && (
         <section aria-label="In production and shipping">
           <RunStages runs={runs} show={['production', 'shipped']} mode="team" imageFor={imageFor} factoryNames={factoryNames}
-            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} />
+            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} canPlan={canPlan !== false} />
           {receivedRuns.length > 0 && (
             <div className="mt-3">
               <button type="button" onClick={() => setShowReceived(v => !v)} className="text-xs font-semibold text-gray-500 hover:text-gray-800">
@@ -578,7 +618,7 @@ export default function ProductionContent() {
       )}
 
       {/* ── Step 1: what the selling pace says to make ── */}
-      {tab === 'need' && (
+      {tab === 'need' && canPlan !== false && (
       <section aria-label="Products that need ordering">
         <h2 className="sr-only">Needs ordering</h2>
         {/* One toolbar: which list (the only coloured part), then filters and settings in quiet grey. */}

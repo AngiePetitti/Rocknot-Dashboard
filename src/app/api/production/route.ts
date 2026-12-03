@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isChatStoreConfigured } from '@/src/lib/chatStore';
 import { loadDoc, saveDoc } from '@/src/lib/docStore';
 import { getFactoryToken, resetFactoryToken } from '@/src/lib/factoryLink';
+import { boardAccess, cleanEmails } from '@/src/lib/boardAccess';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,10 +15,12 @@ export const dynamic = 'force-dynamic';
 //                  not put them there.
 //   seasonal     — products saved for a later season: hidden from the reorder
 //                  lists until the date, then brought back as a reminder.
+//   planners     — emails (besides the agency owners) allowed to use steps 1
+//                  and 2: send for approval, approve, decline.
 const DOC = 'production_board';
 
 interface Season { until: string; note: string }
-interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season> }
+interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[] }
 
 function readSeasonal(v: unknown): Record<string, Season> {
   const out: Record<string, Season> = {};
@@ -30,16 +33,17 @@ function readSeasonal(v: unknown): Record<string, Season> {
 
 async function load(): Promise<BoardMeta> {
   const raw = await loadDoc(DOC);
-  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {} };
+  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [] };
   try {
     const parsed = JSON.parse(raw) as Partial<BoardMeta>;
     return {
       factoryNames: parsed.factoryNames && typeof parsed.factoryNames === 'object' ? parsed.factoryNames : {},
       pinned: Array.isArray(parsed.pinned) ? parsed.pinned.filter(p => typeof p === 'string') : [],
       seasonal: readSeasonal(parsed.seasonal),
+      planners: cleanEmails(parsed.planners),
     };
   } catch {
-    return { factoryNames: {}, pinned: [], seasonal: {} };
+    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [] };
   }
 }
 
@@ -48,7 +52,10 @@ export async function GET() {
   try {
     // The factory's private link (created the first time the board loads).
     const factoryToken = await getFactoryToken(true).catch(() => null);
-    return NextResponse.json({ configured: true, ...(await load()), factoryPath: factoryToken ? `/factory/${factoryToken}` : null });
+    const meta = await load();
+    const access = await boardAccess(meta.planners);
+    // Only the people who manage the list see who is on it.
+    return NextResponse.json({ configured: true, ...meta, planners: access.canManage ? meta.planners : [], ...access, factoryPath: factoryToken ? `/factory/${factoryToken}` : null });
   } catch (err) {
     return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
   }
@@ -56,7 +63,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Storage not configured' }, { status: 500 });
-  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string };
+  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[] };
   try {
     body = await req.json();
   } catch {
@@ -80,6 +87,9 @@ export async function POST(req: NextRequest) {
       const set = new Set(meta.pinned);
       if (body.pinned) set.add(body.pinKey); else set.delete(body.pinKey);
       meta.pinned = Array.from(set);
+    } else if (Array.isArray(body.planners)) {
+      if (!(await boardAccess(meta.planners)).canManage) return NextResponse.json({ error: 'Only the owner can change this' }, { status: 403 });
+      meta.planners = cleanEmails(body.planners);
     } else if (typeof body.seasonKey === 'string' && body.seasonKey) {
       // A date saves the product for later; no date brings it back.
       const until = typeof body.until === 'string' ? body.until : '';

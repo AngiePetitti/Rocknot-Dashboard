@@ -208,9 +208,11 @@ interface StagesProps {
   lineNote?: (l: Line) => string;
   /** Team board with the Chinese option on: show Chinese beside the English, as the factory page does. */
   bilingual?: boolean;
+  /** Team board: false hides Back to approval (only planners may send an order back). */
+  canPlan?: boolean;
 }
 
-export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote, bilingual }: StagesProps) {
+export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote, bilingual, canPlan = true }: StagesProps) {
   // Which card has its "start" / "ship" form open, and the form's values.
   const [form, setForm] = useState<{ id: string; kind: 'start' | 'ship' } | null>(null);
   const [date, setDate] = useState('');
@@ -411,7 +413,7 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                       <div className="flex items-center gap-3 mt-2 text-xs">
                         <button type="button" onClick={() => setPrinting([run])} className="font-semibold text-gray-500 hover:text-gray-800">{t('Print PO', '打印订单')}</button>
                         <button type="button" onClick={() => copyRun(run)} className="font-semibold text-gray-500 hover:text-gray-800">{copied === run.id ? t('Copied', '已复制') : t('Copy as text', '复制文本')}</button>
-                        {stage === 'ordered' && <button type="button" onClick={() => onUpdate(ids, { stage: 'pending' })} className="font-semibold text-gray-500 hover:text-gray-800">{t('Back to approval', '退回批准')}</button>}
+                        {stage === 'ordered' && canPlan && <button type="button" onClick={() => onUpdate(ids, { stage: 'pending' })} className="font-semibold text-gray-500 hover:text-gray-800">{t('Back to approval', '退回批准')}</button>}
                         {onRemove && <button type="button" onClick={() => onRemove(ids, run.product)} className="ml-auto text-gray-400 hover:text-red-600">{t('Remove', '删除')}</button>}
                       </div>
                     )}
