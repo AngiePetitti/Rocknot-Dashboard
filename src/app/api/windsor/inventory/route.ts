@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { shopifyDomain, getClient } from '@/src/lib/client';
 import { cacheHeaders } from '@/src/lib/cacheHeaders';
 import { shopifyConfigured, shopifyToken } from '@/src/lib/shopifyAuth';
+import { fetchProductImages, bestImageFor } from '@/src/lib/productImages';
 
 export const dynamic = 'force-dynamic';
 
@@ -168,60 +169,6 @@ async function fetchVariantPrices(): Promise<{ byKey: Map<string, number>; byPro
     // Non-fatal — fall back to retail-value-derived price.
   }
   return { byKey, byProduct, qtyByKey };
-}
-
-// Product photos, keyed by normalised product title — the Production Board
-// shows them so nobody has to match a factory's name for a product to ours.
-// Separate from the variant query on purpose: adding media to that one would
-// push it past Shopify's single-query cost limit and take prices and live
-// stock down with it. Non-fatal: no photos just means placeholders.
-async function fetchProductImages(): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  try {
-    let cursor: string | null = null;
-    for (let page = 0; page < 30; page++) { // safety cap (~3000 products)
-      const query = `query($cursor: String) {
-        products(first: 100, after: $cursor) {
-          nodes { title featuredMedia { preview { image { url } } } }
-          pageInfo { hasNextPage endCursor }
-        }
-      }`;
-      const res: Response = await fetch(`https://${DOMAIN}/admin/api/2026-04/graphql.json`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': await shopifyToken() },
-        body: JSON.stringify({ query, variables: { cursor } }),
-        cache: 'no-store',
-      });
-      const json = await res.json();
-      const conn = json?.data?.products;
-      if (!conn) break;
-      for (const n of conn.nodes || []) {
-        const url = n.featuredMedia?.preview?.image?.url;
-        if (url && n.title) out.set(priceNorm(n.title), url);
-      }
-      if (!conn.pageInfo?.hasNextPage) break;
-      cursor = conn.pageInfo.endCursor;
-    }
-  } catch {
-    // Non-fatal.
-  }
-  return out;
-}
-
-// A photo for a curated bag row, whose label ("Galaxy Bag - Jet") is not a
-// real listing title: the listing sharing the most words with the label,
-// provided it shares at least two (the bag line and, usually, the colour).
-function bestImageFor(label: string, images: Map<string, string>): string {
-  const words = new Set(label.toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length > 2 && w !== 'the' && w !== 'bag'));
-  let best = '';
-  let bestScore = 1;
-  images.forEach((url, title) => {
-    if (/bag\s*only|sample|final\s*sale/i.test(title)) return;
-    const tw = title.replace(/[^a-z0-9]+/g, ' ').split(' ');
-    const score = tw.filter(w => words.has(w)).length - tw.length * 0.01; // prefer the shorter title on a tie
-    if (score > bestScore) { bestScore = score; best = url; }
-  });
-  return best;
 }
 
 function statusFor(stock: number, days: number | null): InventoryItem['status'] {

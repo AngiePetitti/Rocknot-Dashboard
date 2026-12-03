@@ -1,0 +1,89 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getClient } from '@/src/lib/client';
+import { getReorders, updateReorders, ReorderPatch } from '@/src/lib/chatStore';
+import { loadDoc } from '@/src/lib/docStore';
+import { isFactoryToken } from '@/src/lib/factoryLink';
+import { fetchProductImages, imageForName } from '@/src/lib/productImages';
+import { shopifyConfigured } from '@/src/lib/shopifyAuth';
+
+export const dynamic = 'force-dynamic';
+
+// The factory's view of the Production Board, reached by private link (no
+// dashboard login). It exposes ONLY approved orders — product, photo, the
+// factory's own name for it, quantities and dates — and lets the factory
+// move them Ready → In production → Shipped. No sales, stock or pricing.
+
+const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+async function allowed(token: string): Promise<boolean> {
+  return Boolean(getClient().inventory.productionBoard) && await isFactoryToken(token);
+}
+
+export async function GET(_req: NextRequest, { params }: { params: { token: string } }) {
+  if (!(await allowed(params.token))) return NextResponse.json({ error: 'This link is not valid.' }, { status: 404 });
+  try {
+    const [reorders, images, metaRaw] = await Promise.all([
+      getReorders(),
+      shopifyConfigured() ? fetchProductImages() : Promise.resolve(new Map<string, string>()),
+      loadDoc('production_board').catch(() => null),
+    ]);
+    let factoryNames: Record<string, string> = {};
+    try { factoryNames = (metaRaw ? JSON.parse(metaRaw).factoryNames : {}) || {}; } catch { /* none saved */ }
+    const lines = reorders
+      .filter(r => r.status === 'open' && r.stage !== 'pending')
+      .map(r => ({
+        id: r.id, product: r.product, variant: r.variant, qty: r.qty, stage: r.stage, po: r.po,
+        orderedDate: r.orderedDate, eta: r.eta, estCompletion: r.estCompletion, shipping: r.shipping, stageDate: r.stageDate,
+        status: r.status,
+      }));
+    const imagesOut: Record<string, string> = {};
+    const names: Record<string, string> = {};
+    for (const l of lines) {
+      const k = clean(l.product);
+      if (!(k in imagesOut)) imagesOut[k] = imageForName(l.product, images);
+      if (factoryNames[k]) names[k] = factoryNames[k];
+    }
+    return NextResponse.json({ brand: getClient().name, lines, images: imagesOut, factoryNames: names });
+  } catch (err) {
+    return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
+  }
+}
+
+export async function PATCH(req: NextRequest, { params }: { params: { token: string } }) {
+  if (!(await allowed(params.token))) return NextResponse.json({ error: 'This link is not valid.' }, { status: 404 });
+  let body: { ids?: string[]; stage?: string; estCompletion?: string; shipping?: string; eta?: string };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+  }
+  const ids = (Array.isArray(body.ids) ? body.ids : []).filter(i => typeof i === 'string' && i);
+  if (ids.length === 0) return NextResponse.json({ error: 'ids required' }, { status: 400 });
+  const isDate = (v: unknown): v is string => typeof v === 'string' && (v === '' || /^\d{4}-\d{2}-\d{2}$/.test(v));
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+
+  const patch: ReorderPatch = {};
+  // The factory may move an order between its own three stages only — it
+  // cannot approve, receive, delete or change quantities.
+  if (body.stage !== undefined) {
+    if (body.stage !== 'ordered' && body.stage !== 'production' && body.stage !== 'shipped') {
+      return NextResponse.json({ error: 'Unknown stage' }, { status: 400 });
+    }
+    patch.stage = body.stage; patch.stageDate = today;
+  }
+  if (body.estCompletion !== undefined) { if (!isDate(body.estCompletion)) return NextResponse.json({ error: 'Date must be YYYY-MM-DD' }, { status: 400 }); patch.estCompletion = body.estCompletion; }
+  if (body.eta !== undefined) { if (!isDate(body.eta)) return NextResponse.json({ error: 'Date must be YYYY-MM-DD' }, { status: 400 }); patch.eta = body.eta; }
+  if (typeof body.shipping === 'string') patch.shipping = body.shipping.trim().slice(0, 300);
+  if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Nothing to update' }, { status: 400 });
+
+  try {
+    // Only lines the factory can see (approved and still open) may be touched.
+    const visible = new Set((await getReorders()).filter(r => r.status === 'open' && r.stage !== 'pending').map(r => r.id));
+    const okIds = ids.filter(i => visible.has(i));
+    if (okIds.length === 0) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+    await updateReorders(okIds, patch);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
+  }
+}

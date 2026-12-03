@@ -47,6 +47,10 @@ export async function middleware(req: NextRequest) {
   // beyond what the brief itself states.
   if (pathname.startsWith('/brief/')) return NextResponse.next();
 
+  // The factory's page: no dashboard login; the unguessable token in the
+  // path is checked inside the page and its API route.
+  if (pathname.startsWith('/factory/') || pathname.startsWith('/api/factory/')) return NextResponse.next();
+
   // Slack Events API posts here with its own HMAC signature, verified inside
   // the route — no dashboard session exists on Slack's servers.
   if (pathname === '/api/slack/events') return NextResponse.next();

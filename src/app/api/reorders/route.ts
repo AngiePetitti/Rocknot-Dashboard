@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions, authConfigured } from '@/src/lib/auth';
-import { getReorders, addReorder, addReorders, updateReorder, updateReorders, deleteReorder, isChatStoreConfigured, REORDER_STAGES, ReorderStage } from '@/src/lib/chatStore';
+import { getReorders, addReorder, addReorders, updateReorder, updateReorders, deleteReorder, isChatStoreConfigured, REORDER_STAGES, ReorderStage, ReorderPatch } from '@/src/lib/chatStore';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,6 +34,8 @@ export async function POST(req: NextRequest) {
 
   // Production Board: one production run = several lines (the priority length
   // plus the other lengths made from the same material), sharing one PO id.
+  // It starts as a REQUEST ('pending') — nothing goes to the factory until
+  // it is approved.
   if (Array.isArray(body.lines)) {
     const lines = body.lines
       .map(l => ({ product: (l.product || '').trim(), variant: (l.variant || '').trim(), qty: Math.max(0, Math.round(Number(l.qty) || 0)) }))
@@ -41,7 +43,7 @@ export async function POST(req: NextRequest) {
     if (lines.length === 0) return NextResponse.json({ error: 'At least one line with a positive quantity is required' }, { status: 400 });
     const po = `run_${Date.now().toString(36)}`;
     try {
-      const reorders = await addReorders(lines.map(l => ({ ...l, orderedDate, orderedBy, eta, po, stage: 'ordered' as const, stageDate: today })));
+      const reorders = await addReorders(lines.map(l => ({ ...l, orderedDate, orderedBy, eta, po, stage: 'pending' as const, stageDate: today })));
       return NextResponse.json({ ok: true, po, reorders });
     } catch (err) {
       return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
@@ -61,7 +63,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  let body: { id?: string; ids?: string[]; action?: string; qty?: number; eta?: string; stage?: string };
+  let body: { id?: string; ids?: string[]; action?: string; qty?: number; eta?: string; stage?: string; estCompletion?: string; shipping?: string; qtys?: Record<string, number> };
   try {
     body = await req.json();
   } catch {
@@ -69,20 +71,43 @@ export async function PATCH(req: NextRequest) {
   }
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 
-  // Production Board: move a whole production run (every line id given) to a
-  // pipeline stage in one tap. 'received' closes the lines; any other stage
-  // (re)opens them, so a mis-tap on Received can be undone.
+  // Production Board: act on a whole production run (every line id given).
+  //   stage 'ordered'   — approve a request (records who approved; may carry
+  //                       adjusted per-line quantities)
+  //   'production' / 'shipped' — factory progress, with the estimated
+  //                       completion date / shipping details
+  //   'received'        — closes the lines; any other stage (re)opens them,
+  //                       so a mis-tap can be undone
+  // With no stage, only the dates / shipping details given are updated.
   if (body.action === 'stage') {
     const ids = (Array.isArray(body.ids) ? body.ids : body.id ? [body.id] : []).filter(i => typeof i === 'string' && i);
     if (ids.length === 0) return NextResponse.json({ error: 'ids required' }, { status: 400 });
+    const isDate = (v: unknown): v is string => typeof v === 'string' && (v === '' || /^\d{4}-\d{2}-\d{2}$/.test(v));
+    const patch: ReorderPatch = {};
+    if (body.estCompletion !== undefined) { if (!isDate(body.estCompletion)) return NextResponse.json({ error: 'estCompletion must be YYYY-MM-DD' }, { status: 400 }); patch.estCompletion = body.estCompletion; }
+    if (body.eta !== undefined) { if (!isDate(body.eta)) return NextResponse.json({ error: 'eta must be YYYY-MM-DD' }, { status: 400 }); patch.eta = body.eta; }
+    if (typeof body.shipping === 'string') patch.shipping = body.shipping.trim().slice(0, 300);
+    if (body.qtys && typeof body.qtys === 'object') patch.qtys = body.qtys;
     try {
       if (body.stage === 'received') {
-        await updateReorders(ids, { status: 'received', receivedDate: today });
+        Object.assign(patch, { status: 'received', receivedDate: today });
       } else if (REORDER_STAGES.includes(body.stage as ReorderStage)) {
-        await updateReorders(ids, { status: 'open', receivedDate: '', stage: body.stage as ReorderStage, stageDate: today });
-      } else {
+        Object.assign(patch, { status: 'open', receivedDate: '', stage: body.stage as ReorderStage, stageDate: today });
+        if (body.stage === 'ordered') {
+          let approvedBy = 'team';
+          if (authConfigured()) {
+            const session = await getServerSession(authOptions);
+            approvedBy = session?.user?.email?.split('@')[0] || 'team';
+          }
+          patch.approvedBy = approvedBy;
+        }
+        if (body.stage === 'pending') patch.approvedBy = '';
+      } else if (body.stage !== undefined) {
         return NextResponse.json({ error: 'Unknown stage' }, { status: 400 });
+      } else if (Object.keys(patch).length === 0) {
+        return NextResponse.json({ error: 'Nothing to update' }, { status: 400 });
       }
+      await updateReorders(ids, patch);
       return NextResponse.json({ ok: true });
     } catch (err) {
       return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });

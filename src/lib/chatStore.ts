@@ -247,12 +247,16 @@ export async function deleteReport(email: string, reportId: string): Promise<voi
 // Stage (Production Board) is where an OPEN line is in the factory pipeline;
 // PO groups the lines made in one production run.
 const REORDERS_TAB = 'Reorders';
-const REORDER_COLS = 12;
-const REORDER_RANGE = `${REORDERS_TAB}!A2:L`;
-const REORDER_HEADER = ['Id', 'Product', 'Variant', 'Qty', 'Ordered Date', 'Ordered By', 'Status', 'Received Date', 'Expected', 'Stage', 'PO', 'Stage Date'];
+const REORDER_COLS = 15;
+const REORDER_RANGE = `${REORDERS_TAB}!A2:O`;
+const REORDER_HEADER = ['Id', 'Product', 'Variant', 'Qty', 'Ordered Date', 'Ordered By', 'Status', 'Received Date', 'Expected', 'Stage', 'PO', 'Stage Date', 'Est Completion', 'Shipping', 'Approved By'];
 
-export type ReorderStage = 'ordered' | 'production' | 'shipped';
-export const REORDER_STAGES: ReorderStage[] = ['ordered', 'production', 'shipped'];
+// pending    — requested from the "Needs ordering" list, waiting for approval
+// ordered    — approved; in the factory's queue, not started
+// production — the factory is making it (estCompletion = when it will be done)
+// shipped    — on its way (shipping = carrier / tracking, eta = arrival)
+export type ReorderStage = 'pending' | 'ordered' | 'production' | 'shipped';
+export const REORDER_STAGES: ReorderStage[] = ['pending', 'ordered', 'production', 'shipped'];
 
 export interface Reorder {
   id: string;
@@ -267,6 +271,9 @@ export interface Reorder {
   stage: ReorderStage;   // pipeline stage while open (rows logged before stages existed read as 'ordered')
   po?: string;           // production-run id shared by the lines ordered together
   stageDate?: string;    // YYYY-MM-DD the stage last changed
+  estCompletion?: string; // YYYY-MM-DD the factory expects to finish
+  shipping?: string;     // carrier / tracking / shipping note from the factory
+  approvedBy?: string;   // who approved the order
 }
 
 let reordersTabEnsured = false;
@@ -302,11 +309,14 @@ function rowToReorder(r: string[]): Reorder | null {
     stage: REORDER_STAGES.includes(stage) ? stage : 'ordered',
     po: (r[10] || '').trim() || undefined,
     stageDate: (r[11] || '').trim() || undefined,
+    estCompletion: (r[12] || '').trim() || undefined,
+    shipping: (r[13] || '').trim() || undefined,
+    approvedBy: (r[14] || '').trim() || undefined,
   };
 }
 
 function reorderToRow(r: Reorder): string[] {
-  return [r.id, r.product, r.variant, String(r.qty), r.orderedDate, r.orderedBy, r.status, r.receivedDate || '', r.eta || '', r.stage, r.po || '', r.stageDate || ''];
+  return [r.id, r.product, r.variant, String(r.qty), r.orderedDate, r.orderedBy, r.status, r.receivedDate || '', r.eta || '', r.stage, r.po || '', r.stageDate || '', r.estCompletion || '', r.shipping || '', r.approvedBy || ''];
 }
 
 const padRow = (row: string[]): string[] => {
@@ -346,7 +356,12 @@ export async function addReorder(r: Omit<Reorder, 'id' | 'status' | 'stage'> & {
   return (await addReorders([r]))[0];
 }
 
-export interface ReorderPatch { status?: 'open' | 'received'; receivedDate?: string; qty?: number; eta?: string; stage?: ReorderStage; stageDate?: string }
+export interface ReorderPatch {
+  status?: 'open' | 'received'; receivedDate?: string; qty?: number; eta?: string; stage?: ReorderStage; stageDate?: string;
+  estCompletion?: string; shipping?: string; approvedBy?: string;
+  /** Per-line quantities (line id → qty), for approving a run with adjusted amounts. */
+  qtys?: Record<string, number>;
+}
 
 /** Apply one patch to several PO lines (a whole production run) in one write. */
 export async function updateReorders(ids: string[], patch: ReorderPatch): Promise<number> {
@@ -365,6 +380,11 @@ export async function updateReorders(ids: string[], patch: ReorderPatch): Promis
     if (patch.eta !== undefined) row[8] = patch.eta;
     if (patch.stage) row[9] = patch.stage;
     if (patch.stageDate !== undefined) row[11] = patch.stageDate;
+    if (patch.estCompletion !== undefined) row[12] = patch.estCompletion;
+    if (patch.shipping !== undefined) row[13] = patch.shipping;
+    if (patch.approvedBy !== undefined) row[14] = patch.approvedBy;
+    const q = patch.qtys?.[(raw[0] || '').trim()];
+    if (q !== undefined && q > 0) row[3] = String(Math.round(q));
     updates.push({ range: `${REORDERS_TAB}!A${idx + 2}`, majorDimension: 'ROWS', values: [row] });
   });
   if (updates.length === 0) throw new Error('Reorder not found');
