@@ -65,7 +65,7 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
       )}
       {status === 'ok' && (
         <RunStages runs={runs} show={['ordered', 'production', 'shipped']} mode="factory"
-          imageFor={p => images[clean(p)] || ''} factoryNames={factoryNames} onUpdate={update} onZoom={setZoom} />
+          imageFor={p => images[clean(p)] || ''} factoryNames={factoryNames} onUpdate={update} onZoom={setZoom} brand={brand} />
       )}
       <Lightbox zoom={zoom} caption={zoom ? factoryNames[clean(zoom.name)] : undefined} onClose={() => setZoom(null)} />
     </main>
