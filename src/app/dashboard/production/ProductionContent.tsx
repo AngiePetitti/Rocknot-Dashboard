@@ -4,16 +4,20 @@ import { cachedJson } from '@/src/lib/clientCache';
 import { useEffect, useMemo, useState } from 'react';
 import Header from '@/src/components/Header';
 import { useClient } from '@/src/components/ClientProvider';
+import { RunStages, Photo, Lightbox, toRuns, clean, todayPst, plusDays, shortDate, Line, RunPatch } from '@/src/components/production/RunCards';
 
 // ── Production Board ─────────────────────────────────────────────────────
-// The reorder workflow the team used to run from a Google Sheet:
-//   1. "To make": every product that needs a production run, one card per
-//      product (photo, our name, the factory's name) with ALL its lengths /
-//      sizes together. The urgent length is first; lengths that are merely
-//      running low are ticked too, because once material is ordered for a
-//      run the factory makes those in the same run.
-//   2. "In the works": each production run as a card that moves
-//      Ordered → In production → Shipped → Received with one tap.
+// The reorder workflow the team used to run from a Google Sheet, in four steps:
+//   1. Needs ordering — every product that needs a production run, one card
+//      per product (photo, our name, the factory's name) with ALL its lengths
+//      together. The urgent length is first; lengths running low are ticked
+//      too, because once material is ordered they are made in the same run.
+//      "Send for approval" turns the ticked lines into a request.
+//   2. To approve — the owner adjusts quantities and approves (or declines).
+//   3. Factory queue — approved orders waiting for the factory to start.
+//   4. In production & shipping — estimated completion, then shipping details
+//      and arrival, then Received.
+// The factory updates steps 3–4 itself from a private link (/factory/<token>).
 
 interface InvItem {
   id: string;
@@ -26,12 +30,7 @@ interface InvItem {
   imageUrl?: string;
 }
 
-type Stage = 'ordered' | 'production' | 'shipped';
-interface Reorder {
-  id: string; product: string; variant: string; qty: number;
-  orderedDate: string; orderedBy: string; status: 'open' | 'received';
-  receivedDate?: string; eta?: string; stage?: Stage; po?: string; stageDate?: string;
-}
+type Reorder = Line;
 
 type Level = 'soldout' | 'critical' | 'low' | 'watch' | 'ok' | 'idle';
 const LEVEL: Record<Level, { label: string; bg: string; text: string; rank: number }> = {
@@ -43,22 +42,11 @@ const LEVEL: Record<Level, { label: string; bg: string; text: string; rank: numb
   idle:     { label: 'No sales', bg: '#f3f4f6', text: '#6b7280', rank: 5 },
 };
 
-const STAGES: { key: Stage; label: string; icon: string; next: string; tone: string; head: string }[] = [
-  { key: 'ordered',    label: 'Ordered',       icon: '📝', next: 'Start production', tone: 'border-amber-200 bg-amber-50',   head: 'text-amber-800' },
-  { key: 'production', label: 'In production', icon: '🧵', next: 'Mark shipped',     tone: 'border-violet-200 bg-violet-50', head: 'text-violet-800' },
-  { key: 'shipped',    label: 'Shipped',       icon: '🚚', next: 'Received',         tone: 'border-sky-200 bg-sky-50',       head: 'text-sky-800' },
-];
-
 // Hand-typed PO names never byte-match Shopify's strings (curly quotes,
 // hyphens, "Default Title") — compare on letters and digits only. Same rule
 // as the Inventory tab, so orders logged there line up here.
-const clean = (s: string) => s.toLowerCase().replace(/default title/g, '').replace(/[^a-z0-9]/g, '');
 const normKey = (product: string, variant: string) => `${clean(product)}|${clean(variant)}`;
 
-const todayPst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
-const plusDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); };
-const shortDate = (iso?: string) => iso ? new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
-const thumb = (url: string, w: number) => url ? `${url}${url.includes('?') ? '&' : '?'}width=${w}` : '';
 const ceil10 = (n: number) => Math.ceil(n / 10) * 10;
 
 interface VariantRow extends InvItem {
@@ -75,24 +63,6 @@ interface VariantRow extends InvItem {
 interface Group {
   key: string; product: string; category: string; imageUrl: string;
   rows: VariantRow[]; hasPriority: boolean; hasAddOn: boolean; urgency: number;
-}
-
-function Photo({ url, name, size, onOpen }: { url: string; name: string; size: number; onOpen?: () => void }) {
-  const [broken, setBroken] = useState(false);
-  const box = { width: size, height: size };
-  if (!url || broken) {
-    return (
-      <div style={box} className="shrink-0 rounded-xl bg-gray-100 border border-gray-200 flex items-center justify-center text-gray-400 font-bold" aria-hidden>
-        <span style={{ fontSize: size * 0.32 }}>{(name.trim()[0] || '?').toUpperCase()}</span>
-      </div>
-    );
-  }
-  return (
-    <button type="button" onClick={onOpen} style={box} className="shrink-0 rounded-xl overflow-hidden border border-gray-200 bg-white cursor-zoom-in" aria-label={`Enlarge photo of ${name}`}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={thumb(url, size * 3)} alt={name} loading="lazy" onError={() => setBroken(true)} className="w-full h-full object-cover" />
-    </button>
-  );
 }
 
 function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { v: T; l: string }[]; onChange: (v: T) => void }) {
@@ -136,7 +106,11 @@ export default function ProductionContent() {
   const [editFactory, setEditFactory] = useState<string | null>(null);
   const [factoryDraft, setFactoryDraft] = useState('');
   const [showReceived, setShowReceived] = useState(false);
-  const [copiedRun, setCopiedRun] = useState<string | null>(null);
+  const [tab, setTab] = useState<'need' | 'approve' | 'factory' | 'making'>('need');
+  const [factoryPath, setFactoryPath] = useState<string | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
+  // Quantities the approver changed on a request, by line id.
+  const [approveQty, setApproveQty] = useState<Record<string, number>>({});
 
   // ── Loading ──
   useEffect(() => {
@@ -157,7 +131,7 @@ export default function ProductionContent() {
   useEffect(() => {
     loadReorders();
     fetch('/api/production', { cache: 'no-store' }).then(r => r.json())
-      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); })
+      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.factoryPath) setFactoryPath(d.factoryPath); })
       .catch(() => {});
     fetch('/api/discontinued', { cache: 'no-store' }).then(r => r.json())
       .then(d => { if (Array.isArray(d?.discontinued)) setSkipped(new Set(d.discontinued.map((x: { product: string; variant: string }) => normKey(x.product, x.variant)))); })
@@ -248,24 +222,29 @@ export default function ProductionContent() {
     finally { setSavingGroup(null); }
   }
 
-  async function moveRun(ids: string[], stage: Stage | 'received') {
+  async function updateRun(ids: string[], patch: RunPatch & { qtys?: Record<string, number> }) {
     const today = todayPst();
     const before = reorders;
-    setReorders(prev => prev.map(r => !ids.includes(r.id) ? r
-      : stage === 'received' ? { ...r, status: 'received' as const, receivedDate: today }
-      : { ...r, status: 'open' as const, receivedDate: undefined, stage, stageDate: today }));
+    const { stage, qtys, ...fields } = patch;
+    setReorders(prev => prev.map(r => {
+      if (!ids.includes(r.id)) return r;
+      const next = { ...r, ...fields, ...(qtys?.[r.id] ? { qty: qtys[r.id] } : {}) };
+      if (stage === 'received') return { ...next, status: 'received' as const, receivedDate: today };
+      if (stage) return { ...next, status: 'open' as const, receivedDate: undefined, stage, stageDate: today, ...(stage === 'ordered' && r.stage === 'pending' ? { approvedBy: 'you' } : {}) };
+      return next;
+    }));
     setError('');
     try {
       const res = await fetch('/api/reorders', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'stage', ids, stage }),
+        body: JSON.stringify({ action: 'stage', ids, ...patch }),
       });
       if (!res.ok) throw new Error();
     } catch { setReorders(before); setError('That change did not save. Try again.'); }
   }
 
   async function removeRun(ids: string[], name: string) {
-    if (!window.confirm(`Remove the order for ${name}? Use this only if it was logged by mistake.`)) return;
+    if (!window.confirm(`Remove the order for ${name}?`)) return;
     const before = reorders;
     setReorders(prev => prev.filter(r => !ids.includes(r.id)));
     try {
@@ -318,53 +297,41 @@ export default function ProductionContent() {
     imageByProduct.forEach((url, key) => { if (!best && k.length >= 6 && (key.startsWith(k) || k.startsWith(key))) best = url; });
     return best;
   };
-  interface Run { id: string; product: string; lines: Reorder[]; stage: Stage; eta?: string; orderedDate: string; orderedBy: string; units: number }
-  const toRuns = (list: Reorder[]): Run[] => {
-    const m = new Map<string, Run>();
-    for (const r of list) {
-      // Lines ordered together share a PO id; older lines are grouped by
-      // product + order date, which is how they were placed.
-      const id = `${r.po || r.orderedDate}|${clean(r.product)}|${r.stage || 'ordered'}`;
-      let run = m.get(id);
-      if (!run) { run = { id, product: r.product, lines: [], stage: r.stage || 'ordered', eta: r.eta, orderedDate: r.orderedDate, orderedBy: r.orderedBy, units: 0 }; m.set(id, run); }
-      run.lines.push(r); run.units += r.qty;
-      if (r.eta && (!run.eta || r.eta < run.eta)) run.eta = r.eta;
-    }
-    return Array.from(m.values()).sort((a, b) => (a.eta || '9999').localeCompare(b.eta || '9999'));
-  };
-  const runs = useMemo(() => toRuns(openReorders), [openReorders]); // eslint-disable-line react-hooks/exhaustive-deps
+  const runs = useMemo(() => toRuns(openReorders), [openReorders]);
+  const pendingRuns = useMemo(() => runs.filter(r => r.stage === 'pending').sort((a, b) => a.orderedDate.localeCompare(b.orderedDate)), [runs]);
+  const queueCount = runs.filter(r => r.stage === 'ordered').length;
+  const makingCount = runs.filter(r => r.stage === 'production' || r.stage === 'shipped').length;
   const receivedRuns = useMemo(
     () => toRuns(reorders.filter(r => r.status === 'received')).sort((a, b) => (b.lines[0].receivedDate || '').localeCompare(a.lines[0].receivedDate || '')).slice(0, 12),
-    [reorders] // eslint-disable-line react-hooks/exhaustive-deps
+    [reorders]
   );
 
-  function etaBadge(eta?: string): { label: string; cls: string } {
-    if (!eta) return { label: 'No arrival date', cls: 'bg-gray-100 text-gray-500' };
-    const d = Math.round((Date.parse(eta) - Date.parse(todayPst())) / 86400000);
-    if (d < 0) return { label: `Overdue ${-d}d`, cls: 'bg-red-100 text-red-700' };
-    if (d === 0) return { label: 'Due today', cls: 'bg-green-100 text-green-700' };
-    if (d <= 7) return { label: `Due in ${d}d`, cls: 'bg-green-100 text-green-700' };
-    return { label: `Due ${shortDate(eta)}`, cls: 'bg-white text-gray-600 border border-gray-200' };
+  const factoryUrl = factoryPath && typeof window !== 'undefined' ? `${window.location.origin}${factoryPath}` : '';
+  function copyFactoryLink() {
+    try { navigator.clipboard.writeText(factoryUrl); setLinkCopied(true); setTimeout(() => setLinkCopied(false), 2000); } catch { /* clipboard blocked */ }
+  }
+  async function resetFactoryLink() {
+    if (!window.confirm('Make a new factory link? The old link stops working straight away.')) return;
+    try {
+      const res = await fetch('/api/production', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resetFactoryLink: true }) });
+      const d = await res.json();
+      if (!res.ok || !d?.factoryPath) throw new Error();
+      setFactoryPath(d.factoryPath);
+    } catch { setError('The factory link could not be reset. Try again.'); }
   }
 
-  function copyRun(run: Run) {
-    const fname = factoryNames[clean(run.product)];
-    const text = [
-      `${client.name} order — ${shortDate(run.orderedDate)}`,
-      fname ? `${fname} (${run.product})` : run.product,
-      ...run.lines.map(l => `  ${l.variant || 'One size'}: ${l.qty}`),
-      `Total: ${run.units} units`,
-    ].join('\n');
-    try { navigator.clipboard.writeText(text); setCopiedRun(run.id); setTimeout(() => setCopiedRun(null), 2000); } catch { /* clipboard blocked */ }
-  }
-
-  const stageIdx = (s: Stage) => STAGES.findIndex(x => x.key === s);
+  const TABS = [
+    { key: 'need' as const,    step: 1, label: 'Needs ordering',           count: nowCount },
+    { key: 'approve' as const, step: 2, label: 'To approve',               count: pendingRuns.length },
+    { key: 'factory' as const, step: 3, label: 'Factory queue',            count: queueCount },
+    { key: 'making' as const,  step: 4, label: 'In production & shipping', count: makingCount },
+  ];
 
   return (
     <div>
       <Header
         title="Production Board"
-        subtitle="What to make next, grouped by product with every length together, and where each order is at the factory."
+        subtitle="What needs ordering from selling pace, what is waiting for approval, and where each order is at the factory."
       />
 
       {error && (
@@ -379,101 +346,135 @@ export default function ProductionContent() {
         </div>
       )}
 
-      {/* ── In the works: one column per stage, one tap to move a run on ── */}
-      <section className="mb-8" aria-label="Orders in the works">
-        <div className="flex items-baseline gap-2 mb-3">
-          <h2 className="text-base font-bold text-gray-900">In the works</h2>
-          <span className="text-xs text-gray-500">{runs.length ? `${runs.length} order${runs.length === 1 ? '' : 's'} · ${runs.reduce((s, r) => s + r.units, 0).toLocaleString()} units` : 'Nothing on order'}</span>
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-          {STAGES.map((st, si) => {
-            const col = runs.filter(r => r.stage === st.key);
-            return (
-              <div key={st.key} className={`rounded-2xl border ${st.tone} p-3`}>
-                <p className={`text-sm font-bold ${st.head} mb-2.5 flex items-center gap-1.5`}>
-                  <span aria-hidden>{st.icon}</span>{st.label}
-                  <span className="ml-auto text-xs font-semibold bg-white/80 rounded-full px-2 py-0.5">{col.length}</span>
-                </p>
-                {col.length === 0 && <p className="text-xs text-gray-500 py-3 text-center">Nothing here</p>}
-                <div className="flex flex-col gap-2.5">
-                  {col.map(run => {
-                    const badge = etaBadge(run.eta);
-                    const ids = run.lines.map(l => l.id);
-                    const fname = factoryNames[clean(run.product)];
-                    const img = imageFor(run.product);
-                    return (
-                      <div key={run.id} className="bg-white rounded-xl border border-gray-200 p-3 shadow-sm">
-                        <div className="flex gap-3">
-                          <Photo url={img} name={run.product} size={56} onOpen={() => setZoom({ url: img, name: run.product })} />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm font-bold text-gray-900 leading-snug break-words">{run.product}</p>
-                            {fname && <p className="text-xs text-amber-800 mt-0.5">Factory name: <b>{fname}</b></p>}
-                            <div className="flex flex-wrap gap-1 mt-1.5">
-                              {run.lines.map(l => (
-                                <span key={l.id} className="text-xs bg-gray-100 text-gray-700 rounded-md px-1.5 py-0.5">
-                                  {l.variant ? `${l.variant} ` : ''}<b>×{l.qty.toLocaleString()}</b>
-                                </span>
-                              ))}
-                            </div>
+      {/* ── The four steps ── */}
+      <div role="tablist" aria-label="Production steps" className="grid grid-cols-2 lg:grid-cols-4 gap-2 mb-5">
+        {TABS.map(t => (
+          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
+            className={`text-left rounded-xl border px-3 py-2.5 ${tab === t.key ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
+            <span className={`block text-xs ${tab === t.key ? 'text-gray-300' : 'text-gray-400'}`}>Step {t.step}</span>
+            <span className="flex items-center gap-2">
+              <span className="text-sm font-bold leading-tight">{t.label}</span>
+              <span className={`ml-auto text-xs font-bold rounded-full px-2 py-0.5 ${tab === t.key ? 'bg-white text-gray-900' : t.count > 0 && t.key === 'approve' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-700'}`}>{t.count}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {/* ── Step 2: requests waiting for approval ── */}
+      {tab === 'approve' && (
+        <section aria-label="Orders to approve">
+          <p className="text-sm text-gray-600 mb-3">Requests from the Needs ordering list. Change any quantity, then approve. Approved orders go to the factory queue.</p>
+          {pendingRuns.length === 0 && (
+            <p className="text-sm text-gray-500 py-10 text-center bg-white border border-gray-100 rounded-2xl">Nothing waiting for approval.</p>
+          )}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+            {pendingRuns.map(run => {
+              const ids = run.lines.map(l => l.id);
+              const fname = factoryNames[clean(run.product)];
+              const img = imageFor(run.product);
+              const qtyFor = (l: Line) => approveQty[l.id] ?? l.qty;
+              const total = run.lines.reduce((s2, l) => s2 + qtyFor(l), 0);
+              const changed: Record<string, number> = {};
+              for (const l of run.lines) if (qtyFor(l) !== l.qty && qtyFor(l) > 0) changed[l.id] = qtyFor(l);
+              return (
+                <article key={run.id} className="bg-white rounded-2xl border border-orange-200 shadow-sm p-4">
+                  <div className="flex gap-3.5">
+                    <Photo url={img} name={run.product} size={88} onOpen={() => setZoom({ url: img, name: run.product })} />
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-base font-bold text-gray-900 leading-snug break-words">{run.product}</h3>
+                      {fname && <p className="text-xs text-amber-800 mt-0.5">Factory name: <b>{fname}</b></p>}
+                      <p className="text-xs text-gray-500 mt-1">
+                        Requested {shortDate(run.orderedDate)}{run.orderedBy ? ` by ${run.orderedBy}` : ''}{run.eta ? ` · needed by ${shortDate(run.eta)}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-3 flex flex-col divide-y divide-gray-100 border-t border-gray-100">
+                    {run.lines.map(l => {
+                      const stock = inv.find(i => normKey(i.product, i.variant) === normKey(l.product, l.variant));
+                      return (
+                        <div key={l.id} className="py-2.5 flex items-center gap-3">
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-semibold text-gray-900 break-words">{l.variant || 'One size'}</span>
+                            {stock && <span className="block text-xs text-gray-500">{stock.currentStock.toLocaleString()} on hand</span>}
+                          </span>
+                          <div className="flex items-center rounded-lg border border-gray-300">
+                            <button type="button" onClick={() => setApproveQty(p => ({ ...p, [l.id]: Math.max(10, qtyFor(l) - 10) }))} className="w-9 h-9 text-lg text-gray-600 hover:bg-gray-50 rounded-l-lg" aria-label="10 fewer">−</button>
+                            <input type="number" min={1} step={10} value={qtyFor(l)} onChange={e => setApproveQty(p => ({ ...p, [l.id]: Math.max(1, Math.round(Number(e.target.value) || 1)) }))}
+                              aria-label={`Quantity for ${l.variant || l.product}`}
+                              className="w-14 h-9 text-center text-sm font-bold text-gray-900 border-x border-gray-200 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" />
+                            <button type="button" onClick={() => setApproveQty(p => ({ ...p, [l.id]: qtyFor(l) + 10 }))} className="w-9 h-9 text-lg text-gray-600 hover:bg-gray-50 rounded-r-lg" aria-label="10 more">+</button>
                           </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-2.5 text-xs text-gray-500">
-                          <span className={`font-semibold rounded-full px-2 py-0.5 ${badge.cls}`}>{badge.label}</span>
-                          <span>Ordered {shortDate(run.orderedDate)}{run.orderedBy ? ` by ${run.orderedBy}` : ''}</span>
-                        </div>
-                        <div className="flex items-center gap-2 mt-2.5">
-                          <button type="button"
-                            onClick={() => moveRun(ids, si === STAGES.length - 1 ? 'received' : STAGES[si + 1].key)}
-                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-gray-900 text-white hover:bg-gray-700 active:bg-black">
-                            {st.next} →
-                          </button>
-                          {si > 0 && (
-                            <button type="button" onClick={() => moveRun(ids, STAGES[si - 1].key)} title={`Move back to ${STAGES[si - 1].label}`}
-                              className="text-sm font-semibold px-3 py-2.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50" aria-label={`Move back to ${STAGES[si - 1].label}`}>
-                              ←
-                            </button>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-3 mt-2 text-xs">
-                          <button type="button" onClick={() => copyRun(run)} className="font-semibold text-gray-500 hover:text-gray-800">
-                            {copiedRun === run.id ? 'Copied' : 'Copy for factory'}
-                          </button>
-                          <button type="button" onClick={() => removeRun(ids, run.product)} className="ml-auto text-gray-400 hover:text-red-600">Remove</button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        {receivedRuns.length > 0 && (
-          <div className="mt-3">
-            <button type="button" onClick={() => setShowReceived(v => !v)} className="text-xs font-semibold text-gray-500 hover:text-gray-800">
-              {showReceived ? 'Hide recently received' : `Recently received (${receivedRuns.length})`}
-            </button>
-            {showReceived && (
-              <div className="mt-2 flex flex-col gap-1.5">
-                {receivedRuns.map(run => (
-                  <div key={run.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-white border border-gray-100 rounded-lg px-3 py-2 text-xs text-gray-600">
-                    <span className="font-semibold text-gray-800 flex-1 min-w-0 break-words">{run.product}</span>
-                    <span>{run.lines.map(l => `${l.variant ? l.variant + ' ' : ''}×${l.qty}`).join(' · ')}</span>
-                    <span>Received {shortDate(run.lines[0].receivedDate)}</span>
-                    <button type="button" onClick={() => moveRun(run.lines.map(l => l.id), 'shipped')} className="font-semibold text-gray-500 hover:text-gray-800 underline">Undo</button>
+                      );
+                    })}
                   </div>
-                ))}
-              </div>
-            )}
+                  <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <p className="text-sm text-gray-700 flex-1 min-w-[120px]"><b>{total.toLocaleString()} units</b></p>
+                    <button type="button" onClick={() => removeRun(ids, run.product)}
+                      className="text-sm font-semibold px-4 py-2.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50">Decline</button>
+                    <button type="button" onClick={() => updateRun(ids, { stage: 'ordered', ...(Object.keys(changed).length ? { qtys: changed } : {}) })}
+                      className="text-sm font-bold px-5 py-2.5 rounded-lg bg-green-600 text-white hover:bg-green-700">Approve</button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
-        )}
-        <p className="text-xs text-gray-400 mt-2">Marking an order Received closes it here. Stock counts still come from Shopify, so receive the shipment there as usual.</p>
-      </section>
+        </section>
+      )}
 
-      {/* ── To make ── */}
-      <section aria-label="Products to make">
+      {/* ── Step 3: approved, waiting for the factory ── */}
+      {tab === 'factory' && (
+        <section aria-label="Factory queue">
+          <div className="bg-white border border-gray-200 rounded-2xl px-4 py-3 mb-4">
+            <p className="text-sm font-bold text-gray-900">The factory&apos;s own page</p>
+            <p className="text-xs text-gray-600 mt-0.5 mb-2">Send the factory this private link. It needs no login and shows only approved orders, with photos. They tap Start production, set the completion date, and add shipping details there. Anyone with the link can update statuses, so share it only with the factory.</p>
+            {factoryUrl ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="flex-1 min-w-[200px] text-xs bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-2 text-gray-700 break-all">{factoryUrl}</code>
+                <button type="button" onClick={copyFactoryLink} className="text-sm font-bold px-3 py-2 rounded-lg bg-gray-900 text-white">{linkCopied ? 'Copied' : 'Copy link'}</button>
+                <a href={factoryUrl} target="_blank" rel="noreferrer" className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-200 text-gray-700">Preview</a>
+                <button type="button" onClick={resetFactoryLink} className="text-xs text-gray-400 hover:text-red-600">Reset link</button>
+              </div>
+            ) : <p className="text-xs text-gray-500">The link is not available yet. Reload the page.</p>}
+          </div>
+          <RunStages runs={runs} show={['ordered']} mode="team" imageFor={imageFor} factoryNames={factoryNames}
+            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} />
+        </section>
+      )}
+
+      {/* ── Step 4: being made, then on its way ── */}
+      {tab === 'making' && (
+        <section aria-label="In production and shipping">
+          <RunStages runs={runs} show={['production', 'shipped']} mode="team" imageFor={imageFor} factoryNames={factoryNames}
+            onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} />
+          {receivedRuns.length > 0 && (
+            <div className="mt-3">
+              <button type="button" onClick={() => setShowReceived(v => !v)} className="text-xs font-semibold text-gray-500 hover:text-gray-800">
+                {showReceived ? 'Hide recently received' : `Recently received (${receivedRuns.length})`}
+              </button>
+              {showReceived && (
+                <div className="mt-2 flex flex-col gap-1.5">
+                  {receivedRuns.map(run => (
+                    <div key={run.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-white border border-gray-100 rounded-lg px-3 py-2 text-xs text-gray-600">
+                      <span className="font-semibold text-gray-800 flex-1 min-w-0 break-words">{run.product}</span>
+                      <span>{run.lines.map(l => `${l.variant ? l.variant + ' ' : ''}×${l.qty}`).join(' · ')}</span>
+                      <span>Received {shortDate(run.lines[0].receivedDate)}</span>
+                      <button type="button" onClick={() => updateRun(run.lines.map(l => l.id), { stage: 'shipped' })} className="font-semibold text-gray-500 hover:text-gray-800 underline">Undo</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          <p className="text-xs text-gray-400 mt-3">Marking an order Received closes it here. Stock counts still come from Shopify, so receive the shipment there as usual.</p>
+        </section>
+      )}
+
+      {/* ── Step 1: what the selling pace says to make ── */}
+      {tab === 'need' && (
+      <section aria-label="Products that need ordering">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-3">
-          <h2 className="text-base font-bold text-gray-900">To make</h2>
+          <h2 className="sr-only">Needs ordering</h2>
           <Segmented label="Sales pace" value={has30 ? paceMode : '90'} onChange={setPaceMode}
             options={has30 ? [{ v: '30', l: 'Last 30 days' }, { v: '90', l: 'Last 90 days' }] : [{ v: '90', l: 'Last 90 days' }]} />
           <Segmented label="Make enough for" value={target} onChange={setTarget} options={[{ v: '60', l: '60 days' }, { v: '90', l: '90 days' }]} />
@@ -509,7 +510,7 @@ export default function ProductionContent() {
         )}
         {status === 'ok' && shown.length === 0 && (
           <p className="text-sm text-gray-500 py-10 text-center bg-white border border-gray-100 rounded-2xl">
-            {search ? 'No product matches that search.' : view === 'now' ? 'Nothing urgent. Everything selling is covered by stock or an open order.' : 'Nothing in this list.'}
+            {search ? 'No product matches that search.' : view === 'now' ? 'Nothing urgent. Everything selling is covered by stock, a request or an open order.' : 'Nothing in this list.'}
           </p>
         )}
 
@@ -563,7 +564,7 @@ export default function ProductionContent() {
                               {r.priority && <span className="text-xs font-bold rounded-full px-2 py-0.5 bg-orange-500 text-white">Priority</span>}
                               {r.addOn && <span className="text-xs font-semibold rounded-full px-2 py-0.5 bg-gray-100 text-gray-600">Same run</span>}
                               <span className="text-xs font-semibold rounded-full px-2 py-0.5" style={{ background: lv.bg, color: lv.text }}>{lv.label}</span>
-                              {r.incoming > 0 && <span className="text-xs font-semibold rounded-full px-2 py-0.5 bg-violet-100 text-violet-700">{r.incoming.toLocaleString()} on order</span>}
+                              {r.incoming > 0 && <span className="text-xs font-semibold rounded-full px-2 py-0.5 bg-violet-100 text-violet-700">{r.incoming.toLocaleString()} requested or on order</span>}
                             </span>
                           </span>
                         </label>
@@ -595,13 +596,13 @@ export default function ProductionContent() {
                       : <span className="text-gray-400">Tick what to make</span>}
                   </p>
                   <label className="text-xs text-gray-500 flex items-center gap-1.5">
-                    Arrives by
+                    Need by
                     <input type="date" value={etaByGroup[g.key] ?? plusDays(30)} onChange={e => setEtaByGroup(prev => ({ ...prev, [g.key]: e.target.value }))}
                       className="text-sm border border-gray-200 rounded-lg px-2 py-1.5 text-gray-800" />
                   </label>
                   <button type="button" disabled={selected.length === 0 || savingGroup === g.key || !storeReady} onClick={() => createRun(g)}
                     className="text-sm font-bold px-4 py-2.5 rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:bg-gray-200 disabled:text-gray-400">
-                    {savingGroup === g.key ? 'Saving…' : 'Order placed'}
+                    {savingGroup === g.key ? 'Sending…' : 'Send for approval'}
                   </button>
                 </div>
               </article>
@@ -611,19 +612,13 @@ export default function ProductionContent() {
         {status === 'ok' && (
           <p className="text-xs text-gray-400 mt-4">
             Priority = sold out or under 15 days of stock on a length that sells at least 5 a month, or anything starred. Same run = another length of the same product with 45 days or less.
-            Quantities cover the chosen number of days at the chosen pace, less stock on hand and units already on order, rounded up to the next 10.
+            Quantities cover the chosen number of days at the chosen pace, less stock on hand and units already requested or on order, rounded up to the next 10.
           </p>
         )}
       </section>
-
-      {zoom && zoom.url && (
-        <div role="dialog" aria-modal="true" aria-label={zoom.name} onClick={() => setZoom(null)}
-          className="fixed inset-0 z-50 bg-black/70 flex flex-col items-center justify-center p-4 cursor-zoom-out">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={thumb(zoom.url, 1200)} alt={zoom.name} className="max-w-full max-h-[80vh] rounded-2xl bg-white" />
-          <p className="text-white font-bold mt-3 text-center">{zoom.name}{factoryNames[clean(zoom.name)] ? ` · Factory name: ${factoryNames[clean(zoom.name)]}` : ''}</p>
-        </div>
       )}
+
+      <Lightbox zoom={zoom} caption={zoom && factoryNames[clean(zoom.name)] ? `Factory name: ${factoryNames[clean(zoom.name)]}` : undefined} onClose={() => setZoom(null)} />
     </div>
   );
 }

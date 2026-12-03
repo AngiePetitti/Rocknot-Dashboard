@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isChatStoreConfigured } from '@/src/lib/chatStore';
 import { loadDoc, saveDoc } from '@/src/lib/docStore';
+import { getFactoryToken, resetFactoryToken } from '@/src/lib/factoryLink';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,7 +33,9 @@ async function load(): Promise<BoardMeta> {
 export async function GET() {
   if (!isChatStoreConfigured()) return NextResponse.json({ configured: false, factoryNames: {}, pinned: [] });
   try {
-    return NextResponse.json({ configured: true, ...(await load()) });
+    // The factory's private link (created the first time the board loads).
+    const factoryToken = await getFactoryToken(true).catch(() => null);
+    return NextResponse.json({ configured: true, ...(await load()), factoryPath: factoryToken ? `/factory/${factoryToken}` : null });
   } catch (err) {
     return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
   }
@@ -40,11 +43,18 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Storage not configured' }, { status: 500 });
-  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean };
+  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+  }
+  if (body.resetFactoryLink) {
+    try {
+      return NextResponse.json({ ok: true, factoryPath: `/factory/${await resetFactoryToken()}` });
+    } catch (err) {
+      return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
+    }
   }
   try {
     // load() throws on a storage failure, so a quota blip can never be saved
