@@ -110,7 +110,7 @@ export default function ProductionContent() {
   const [legacyImported, setLegacyImported] = useState<string | null>(null);
   // The old sheets' in-production orders are moved into In production on their
   // own, once, the first time the owner opens the board (no review needed).
-  const [legacyProd, setLegacyProd] = useState<string | null>(null);
+  const [legacyParts, setLegacyParts] = useState<{ production: boolean; prepared: boolean } | null>(null);
   const [legacyProdNote, setLegacyProdNote] = useState('');
   const legacyProdSent = useRef(false);
   // Reference photos / videos: per placed order (by product key), and whether file storage is switched on.
@@ -195,7 +195,7 @@ export default function ProductionContent() {
   useEffect(() => {
     loadReorders();
     fetch('/api/production', { cache: 'no-store' }).then(r => r.json())
-      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom); if (d?.configured) { setLegacyImported(typeof d.legacyImported === 'string' ? d.legacyImported : ''); setLegacyProd(typeof d.legacyProdImported === 'string' ? d.legacyProdImported : ''); } if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
+      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom); if (d?.configured) { setLegacyImported(typeof d.legacyImported === 'string' ? d.legacyImported : ''); setLegacyParts({ production: !!d.legacyProdImported, prepared: !!d.legacyPreparedImported }); } if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
         const plan = d?.canPlan !== false; setCanPlan(plan); setCanManage(Boolean(d?.canManage)); setPlanners(Array.isArray(d?.planners) ? d.planners : []); })
       .catch(() => {});
     fetch('/api/discontinued', { cache: 'no-store' }).then(r => r.json())
@@ -408,19 +408,28 @@ export default function ProductionContent() {
   }
 
   useEffect(() => {
-    if (!canManage || legacyProd !== '' || legacyImported !== '' || status !== 'ok' || inv.length === 0 || legacyProdSent.current) return;
+    if (!canManage || legacyParts === null || legacyImported !== '' || status !== 'ok' || inv.length === 0 || legacyProdSent.current) return;
+    const todo = (['production', 'prepared'] as const).filter(part => !legacyParts[part]);
+    if (todo.length === 0) return;
     legacyProdSent.current = true;
-    const lines = LEGACY_ORDERS.filter(l => l.stage !== 'ordered' && l.qty > 0).map(l => {
-      const m = l.isNew ? null : matchLegacy(l, inv);
-      return { product: m ? m.product : l.family, variant: m ? m.variant : l.option, qty: l.qty, stage: l.stage };
-    });
-    fetch('/api/production', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ importLegacy: lines, legacyPart: 'production' }) })
-      .then(async res => {
-        if (res.ok) { setLegacyProd(todayPst()); setLegacyProdNote(`${lines.length} orders that were already in production or shipped on the old sheets (${lines.reduce((s, l) => s + l.qty, 0).toLocaleString()} units) were moved into In production & shipping. Mark any that already arrived as received.`); loadReorders(); }
-        else if (res.status === 409) setLegacyProd(todayPst());
-      }).catch(() => { legacyProdSent.current = false; });
+    (async () => {
+      let count = 0; let units = 0;
+      for (const part of todo) {
+        const lines = LEGACY_ORDERS.filter(l => l.stage !== 'ordered' && l.qty > 0 && (part === 'prepared') === !!l.prepared).map(l => {
+          const m = l.isNew ? null : matchLegacy(l, inv);
+          return { product: m ? m.product : l.isNew ? `[New 新品] ${l.family}` : l.family, variant: m ? m.variant : l.option, qty: l.qty, stage: l.stage };
+        });
+        try {
+          const res = await fetch('/api/production', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ importLegacy: lines, legacyPart: part }) });
+          if (res.ok) { count += lines.length; units += lines.reduce((s, l) => s + l.qty, 0); }
+          else if (res.status !== 409) { legacyProdSent.current = false; break; }
+        } catch { legacyProdSent.current = false; break; }
+      }
+      if (legacyProdSent.current) setLegacyParts({ production: true, prepared: true });
+      if (count > 0) { setLegacyProdNote(`${count} orders that were already in production, prepared or shipped on the old sheets (${units.toLocaleString()} units) were moved into In production & shipping. Mark any that already arrived as received.`); loadReorders(); }
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canManage, legacyProd, legacyImported, status, inv]);
+  }, [canManage, legacyParts, legacyImported, status, inv]);
 
   async function postCustom(body: object): Promise<boolean> {
     try {
@@ -583,7 +592,7 @@ export default function ProductionContent() {
       )}
 
       {canManage && legacyImported === '' && status === 'ok' && (
-        <LegacyImport inv={inv} skipProduction={!!legacyProd} onDone={() => { setLegacyImported(todayPst()); loadReorders(); }} />
+        <LegacyImport inv={inv} skipProduction={!!legacyParts?.production && !!legacyParts?.prepared} onDone={() => { setLegacyImported(todayPst()); loadReorders(); }} />
       )}
       {legacyProdNote && (
         <p role="status" className="mb-4 bg-green-50 border border-green-200 rounded-xl px-4 py-2.5 text-sm text-green-900 flex items-start gap-2">
