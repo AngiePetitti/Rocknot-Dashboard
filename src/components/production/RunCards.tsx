@@ -258,8 +258,8 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
             </div>
             <p className="text-xs text-gray-600 mb-2.5">{meta.hint}{zh && <span lang="zh-CN" className="block">{meta.zh.hint}</span>}</p>
             {col.length === 0 && <p className="text-sm text-gray-500 py-4 text-center">{meta.empty}{zh && <span lang="zh-CN" className="block">{meta.zh.empty}</span>}</p>}
-            {/* As many cards per row as fit, so a wide panel is not one long stack. */}
-            <div className="grid gap-2.5 items-start" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))' }}>
+            {/* As many columns as fit, each card right under the one above it: no holes beside a tall card. */}
+            <div className="gap-2.5 -mb-2.5" style={{ columnWidth: 300 }}>
               {col.map(run => {
                 const ids = run.lines.map(l => l.id);
                 const fname = factoryNames[clean(run.product)];
@@ -268,7 +268,7 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                 const done = dueBadge(run.estCompletion, 'Done by', 'No completion date', zh ? { word: '完成日期 ', none: '未填完成日期' } : undefined);
                 const arrive = dueBadge(run.eta, 'Arrives', 'No arrival date', zh ? { word: '预计到货 ', none: '未填到货日期' } : undefined);
                 return (
-                  <div key={run.id} className="bg-white rounded-xl border border-gray-200 p-3 shadow-sm">
+                  <div key={run.id} className="bg-white rounded-xl border border-gray-200 p-3 shadow-sm mb-2.5 break-inside-avoid">
                     <div className="flex gap-3">
                       <Photo url={img} name={run.product} size={72} onOpen={() => onZoom({ url: img, name: run.product })} />
                       <div className="min-w-0 flex-1">

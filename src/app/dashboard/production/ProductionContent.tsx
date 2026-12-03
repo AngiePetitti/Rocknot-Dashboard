@@ -457,7 +457,8 @@ export default function ProductionContent() {
           {pendingRuns.length === 0 && (
             <p className="text-sm text-gray-500 py-10 text-center bg-white border border-gray-100 rounded-2xl">Nothing waiting for approval.</p>
           )}
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+          {/* Newspaper-style columns: each card sits right under the one above, whatever their heights. */}
+          <div className="columns-1 xl:columns-2 gap-4">
             {pendingRuns.map(run => {
               const ids = run.lines.map(l => l.id);
               const fname = factoryNames[clean(run.product)];
@@ -467,7 +468,7 @@ export default function ProductionContent() {
               const changed: Record<string, number> = {};
               for (const l of run.lines) if (qtyFor(l) !== l.qty && qtyFor(l) > 0) changed[l.id] = qtyFor(l);
               return (
-                <article key={run.id} className="bg-white rounded-2xl border border-orange-200 shadow-sm p-4">
+                <article key={run.id} className="bg-white rounded-2xl border border-orange-200 shadow-sm p-4 mb-4 break-inside-avoid">
                   <div className="flex gap-3.5">
                     <Photo url={img} name={run.product} size={88} onOpen={() => setZoom({ url: img, name: run.product })} />
                     <div className="min-w-0 flex-1">
