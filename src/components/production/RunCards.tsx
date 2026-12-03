@@ -206,9 +206,11 @@ interface StagesProps {
   brand?: string;
   /** Team board only: a warning for a line whose stock will run out before the order arrives. */
   lineNote?: (l: Line) => string;
+  /** Team board with the Chinese option on: show Chinese beside the English, as the factory page does. */
+  bilingual?: boolean;
 }
 
-export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote }: StagesProps) {
+export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote, bilingual }: StagesProps) {
   // Which card has its "start" / "ship" form open, and the form's values.
   const [form, setForm] = useState<{ id: string; kind: 'start' | 'ship' } | null>(null);
   const [date, setDate] = useState('');
@@ -231,7 +233,7 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
   }
 
   // The factory's page is bilingual: Chinese beside (or under) every English label.
-  const zh = mode === 'factory';
+  const zh = mode === 'factory' || !!bilingual;
   const t = (en: string, cn: string) => zh ? `${en} ${cn}` : en;
   const dt = (iso?: string) => zh && iso ? `${shortDate(iso)} (${zhDate(iso)})` : shortDate(iso);
 
@@ -287,7 +289,7 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-2.5 text-xs text-gray-500">
                       {stage === 'ordered' && (
-                        <span>{t('Approved', '已批准')}{run.approvedBy && !zh ? ` by ${run.approvedBy}` : ''}{run.stageDate ? ` ${dt(run.stageDate)}` : ''}{run.eta ? ` · ${t('needed by', '交货期限')} ${dt(run.eta)}` : ''}</span>
+                        <span>{t('Approved', '已批准')}{run.approvedBy && mode === 'team' ? ` by ${run.approvedBy}` : ''}{run.stageDate ? ` ${dt(run.stageDate)}` : ''}{run.eta ? ` · ${t('needed by', '交货期限')} ${dt(run.eta)}` : ''}</span>
                       )}
                       {stage === 'production' && (
                         <>
@@ -386,7 +388,7 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                         )}
                         {stage === 'shipped' && mode === 'team' && (
                           <button type="button" onClick={() => onUpdate(ids, { stage: 'received' })}
-                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Received</button>
+                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Received', '已收货')}</button>
                         )}
                         {stage === 'shipped' && (
                           <button type="button" onClick={() => { setForm({ id: run.id, kind: 'ship' }); setDate(run.eta || plusDays(7)); setNote(run.shipping || ''); }}
@@ -407,10 +409,10 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                     )}
                     {mode === 'team' && (
                       <div className="flex items-center gap-3 mt-2 text-xs">
-                        <button type="button" onClick={() => setPrinting([run])} className="font-semibold text-gray-500 hover:text-gray-800">Print PO</button>
-                        <button type="button" onClick={() => copyRun(run)} className="font-semibold text-gray-500 hover:text-gray-800">{copied === run.id ? 'Copied' : 'Copy as text'}</button>
-                        {stage === 'ordered' && <button type="button" onClick={() => onUpdate(ids, { stage: 'pending' })} className="font-semibold text-gray-500 hover:text-gray-800">Back to approval</button>}
-                        {onRemove && <button type="button" onClick={() => onRemove(ids, run.product)} className="ml-auto text-gray-400 hover:text-red-600">Remove</button>}
+                        <button type="button" onClick={() => setPrinting([run])} className="font-semibold text-gray-500 hover:text-gray-800">{t('Print PO', '打印订单')}</button>
+                        <button type="button" onClick={() => copyRun(run)} className="font-semibold text-gray-500 hover:text-gray-800">{copied === run.id ? t('Copied', '已复制') : t('Copy as text', '复制文本')}</button>
+                        {stage === 'ordered' && <button type="button" onClick={() => onUpdate(ids, { stage: 'pending' })} className="font-semibold text-gray-500 hover:text-gray-800">{t('Back to approval', '退回批准')}</button>}
+                        {onRemove && <button type="button" onClick={() => onRemove(ids, run.product)} className="ml-auto text-gray-400 hover:text-red-600">{t('Remove', '删除')}</button>}
                       </div>
                     )}
                   </div>
