@@ -28,7 +28,8 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
       loadDoc('production_board').catch(() => null),
     ]);
     let factoryNames: Record<string, string> = {};
-    try { factoryNames = (metaRaw ? JSON.parse(metaRaw).factoryNames : {}) || {}; } catch { /* none saved */ }
+    let attachments: Record<string, { url: string; name: string; type: string }[]> = {};
+    try { const m = metaRaw ? JSON.parse(metaRaw) : {}; factoryNames = m.factoryNames || {}; attachments = m.attachments && typeof m.attachments === 'object' ? m.attachments : {}; } catch { /* none saved */ }
     const lines = reorders
       .filter(r => r.status === 'open' && r.stage !== 'pending')
       .map(r => ({
@@ -38,12 +39,14 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
       }));
     const imagesOut: Record<string, string> = {};
     const names: Record<string, string> = {};
+    const files: Record<string, { url: string; name: string; type: string }[]> = {};
     for (const l of lines) {
       const k = clean(l.product);
       if (!(k in imagesOut)) imagesOut[k] = imageForName(l.product, images);
       if (factoryNames[k]) names[k] = factoryNames[k];
+      if (Array.isArray(attachments[k])) files[k] = attachments[k];
     }
-    return NextResponse.json({ brand: getClient().name, lines, images: imagesOut, factoryNames: names });
+    return NextResponse.json({ brand: getClient().name, lines, images: imagesOut, factoryNames: names, attachments: files });
   } catch (err) {
     return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
   }

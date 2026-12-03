@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RunStages, Lightbox, toRuns, clean, todayPst, Line, RunPatch } from '@/src/components/production/RunCards';
+import { RunStages, Lightbox, toRuns, clean, todayPst, Line, RunPatch, RefFile } from '@/src/components/production/RunCards';
 
 // What the factory sees: approved orders only, with photos and their own
 // names for each product, in three steps — Ready to start, In production,
@@ -10,6 +10,7 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
   const [lines, setLines] = useState<Line[]>([]);
   const [images, setImages] = useState<Record<string, string>>({});
   const [factoryNames, setFactoryNames] = useState<Record<string, string>>({});
+  const [attachments, setAttachments] = useState<Record<string, RefFile[]>>({});
   const [status, setStatus] = useState<'loading' | 'ok' | 'error'>('loading');
   const [error, setError] = useState('');
   const [zoom, setZoom] = useState<{ url: string; name: string } | null>(null);
@@ -17,7 +18,7 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
   const load = useCallback(() => {
     fetch(`/api/factory/${token}`, { cache: 'no-store' })
       .then(r => r.ok ? r.json() : Promise.reject())
-      .then(d => { setLines(d.lines || []); setImages(d.images || {}); setFactoryNames(d.factoryNames || {}); setStatus('ok'); })
+      .then(d => { setLines(d.lines || []); setImages(d.images || {}); setFactoryNames(d.factoryNames || {}); setAttachments(d.attachments || {}); setStatus('ok'); })
       .catch(() => setStatus(s => s === 'ok' ? 'ok' : 'error'));
   }, [token]);
   useEffect(() => { load(); }, [load]);
@@ -66,7 +67,7 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
       )}
       {status === 'ok' && (
         <RunStages runs={runs} show={['ordered', 'production', 'shipped']} mode="factory"
-          imageFor={p => images[clean(p)] || ''} factoryNames={factoryNames} onUpdate={update} onZoom={setZoom} brand={brand} />
+          imageFor={p => images[clean(p)] || attachments[clean(p)]?.find(f => f.type === 'image')?.url || ''} filesFor={p => attachments[clean(p)] || []} factoryNames={factoryNames} onUpdate={update} onZoom={setZoom} brand={brand} />
       )}
       <Lightbox zoom={zoom} caption={zoom ? factoryNames[clean(zoom.name)] : undefined} onClose={() => setZoom(null)} />
     </main>
