@@ -56,7 +56,9 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
   const showroomNav = (client.showrooms || []).map(s => ({ href: `/dashboard/showroom/${s.key}`, label: s.label, icon: s.icon || '🤝' }));
   marketplaceNav.push(...showroomNav);
   const isPartner = session?.user?.role === 'partner';
-  const nav = session?.user?.role === 'sales'
+  const nav = session?.user?.role === 'factory'
+    ? visibleNav.filter(i => i.href === '/dashboard/production')
+    : session?.user?.role === 'sales'
     ? showroomNav
     : isPartner
     ? visibleNav.filter(i => PARTNER_PAGES.includes(i.href))
@@ -145,7 +147,7 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
       {/* Footer — signed-in user + sign out (only when authenticated) */}
       {session?.user && (
         <div className="px-4 py-3 border-t border-gray-100">
-          {session.user.role !== 'sales' && <div className="mb-2"><NotificationBell /></div>}
+          {session.user.role !== 'sales' && session.user.role !== 'factory' && <div className="mb-2"><NotificationBell /></div>}
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-full bg-violet-100 text-violet-700 text-xs font-bold flex items-center justify-center shrink-0">
               {(session.user.email || '?').charAt(0).toUpperCase()}
