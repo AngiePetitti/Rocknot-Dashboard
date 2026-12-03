@@ -31,7 +31,7 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
     try {
       const res = await fetch(`/api/factory/${token}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, ...patch }) });
       if (!res.ok) throw new Error();
-    } catch { setLines(before); setError('That change did not save. Please try again.'); }
+    } catch { setLines(before); setError('That change did not save. Please try again. 更改未保存，请重试。'); }
   }
 
   const runs = useMemo(() => toRuns(lines), [lines]);
@@ -40,23 +40,27 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
   return (
     <main className="max-w-6xl mx-auto px-4 py-6">
       <header className="mb-5">
-        <h1 className="text-xl md:text-2xl font-bold text-gray-900">{brand} production orders</h1>
+        <h1 className="text-xl md:text-2xl font-bold text-gray-900">{brand} production orders <span lang="zh-CN">生产订单</span></h1>
         <p className="text-sm text-gray-500 mt-0.5">
           {status === 'ok' ? `${runs.length} open order${runs.length === 1 ? '' : 's'} · ${units.toLocaleString()} units. ` : ''}
           Tap a photo to enlarge it. Please update each order when you start it, when the finish date changes, and when it ships.
+        </p>
+        <p lang="zh-CN" className="text-sm text-gray-500 mt-0.5">
+          {status === 'ok' ? `${runs.length} 个未完成订单 · 共 ${units.toLocaleString()} 件。` : ''}
+          点击图片可放大。开始生产、完成日期有变化、以及发货时，请更新每个订单。
         </p>
       </header>
 
       {error && (
         <div role="alert" className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5 mb-4 text-sm text-red-700">
           <span className="flex-1">{error}</span>
-          <button type="button" onClick={() => setError('')} className="font-bold px-1" aria-label="Dismiss">✕</button>
+          <button type="button" onClick={() => setError('')} className="font-bold px-1" aria-label="Dismiss 关闭">✕</button>
         </div>
       )}
-      {status === 'loading' && <p className="text-sm text-gray-400 py-10 text-center">Loading orders…</p>}
+      {status === 'loading' && <p className="text-sm text-gray-400 py-10 text-center">Loading orders… 正在加载订单…</p>}
       {status === 'error' && (
         <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-700">
-          The orders could not be loaded. <button type="button" onClick={load} className="font-bold underline">Try again</button>
+          The orders could not be loaded. 订单加载失败。 <button type="button" onClick={load} className="font-bold underline">Try again 重试</button>
         </div>
       )}
       {status === 'ok' && (

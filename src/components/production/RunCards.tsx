@@ -51,13 +51,18 @@ export function toRuns(lines: Line[]): Run[] {
   return Array.from(m.values());
 }
 
-export function dueBadge(iso: string | undefined, word: string, none: string): { label: string; cls: string } {
-  if (!iso) return { label: none, cls: 'bg-gray-100 text-gray-500' };
+/** A date the Chinese way, e.g. 12月8日. */
+export const zhDate = (iso?: string) => { if (!iso) return ''; const [, m, d] = iso.split('-'); return `${Number(m)}月${Number(d)}日`; };
+
+/** zh adds the Chinese wording after the English, for the factory's page. */
+export function dueBadge(iso: string | undefined, word: string, none: string, zh?: { word: string; none: string }): { label: string; cls: string } {
+  if (!iso) return { label: zh ? `${none} ${zh.none}` : none, cls: 'bg-gray-100 text-gray-500' };
   const d = Math.round((Date.parse(iso) - Date.parse(todayPst())) / 86400000);
-  if (d < 0) return { label: `${word} ${shortDate(iso)} · ${-d}d late`, cls: 'bg-red-100 text-red-700' };
-  if (d === 0) return { label: `${word} today`, cls: 'bg-green-100 text-green-700' };
-  if (d <= 7) return { label: `${word} ${shortDate(iso)} · ${d}d`, cls: 'bg-green-100 text-green-700' };
-  return { label: `${word} ${shortDate(iso)}`, cls: 'bg-gray-100 text-gray-700' };
+  const z = (extra: string) => zh ? ` · ${zh.word}${zhDate(iso)}${extra}` : '';
+  if (d < 0) return { label: `${word} ${shortDate(iso)} · ${-d}d late${z(`，逾期${-d}天`)}`, cls: 'bg-red-100 text-red-700' };
+  if (d === 0) return { label: `${word} today${zh ? ` · ${zh.word}今天` : ''}`, cls: 'bg-green-100 text-green-700' };
+  if (d <= 7) return { label: `${word} ${shortDate(iso)} · ${d}d${z(`，还有${d}天`)}`, cls: 'bg-green-100 text-green-700' };
+  return { label: `${word} ${shortDate(iso)}${z('')}`, cls: 'bg-gray-100 text-gray-700' };
 }
 
 export function Photo({ url, name, size, onOpen }: { url: string; name: string; size: number; onOpen?: () => void }) {
@@ -90,10 +95,13 @@ export function Lightbox({ zoom, caption, onClose }: { zoom: { url: string; name
   );
 }
 
-const STAGE_META: Record<'ordered' | 'production' | 'shipped', { title: string; hint: string; tone: string; head: string; empty: string }> = {
-  ordered:    { title: 'Ready to start',  hint: 'Approved. Waiting for the factory to begin.',           tone: 'border-amber-200 bg-amber-50',   head: 'text-amber-900',  empty: 'No approved orders waiting to start.' },
-  production: { title: 'In production',   hint: 'Being made now. Keep the completion date up to date.',  tone: 'border-violet-200 bg-violet-50', head: 'text-violet-900', empty: 'Nothing in production.' },
-  shipped:    { title: 'Shipped',         hint: 'Finished and on its way.',                              tone: 'border-sky-200 bg-sky-50',       head: 'text-sky-900',    empty: 'Nothing in transit.' },
+const STAGE_META: Record<'ordered' | 'production' | 'shipped', { title: string; hint: string; tone: string; head: string; empty: string; zh: { title: string; hint: string; empty: string } }> = {
+  ordered:    { title: 'Ready to start',  hint: 'Approved. Waiting for the factory to begin.',           tone: 'border-amber-200 bg-amber-50',   head: 'text-amber-900',  empty: 'No approved orders waiting to start.',
+                zh: { title: '待开工', hint: '已批准，等待工厂开始生产。', empty: '没有待开工的订单。' } },
+  production: { title: 'In production',   hint: 'Being made now. Keep the completion date up to date.',  tone: 'border-violet-200 bg-violet-50', head: 'text-violet-900', empty: 'Nothing in production.',
+                zh: { title: '生产中', hint: '正在生产，请及时更新完成日期。', empty: '没有生产中的订单。' } },
+  shipped:    { title: 'Shipped',         hint: 'Finished and on its way.',                              tone: 'border-sky-200 bg-sky-50',       head: 'text-sky-900',    empty: 'Nothing in transit.',
+                zh: { title: '已发货', hint: '已完成，运输途中。', empty: '没有运输中的订单。' } },
 };
 
 interface StagesProps {
@@ -128,6 +136,11 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
     try { navigator.clipboard.writeText(text); setCopied(run.id); setTimeout(() => setCopied(null), 2000); } catch { /* clipboard blocked */ }
   }
 
+  // The factory's page is bilingual: Chinese beside (or under) every English label.
+  const zh = mode === 'factory';
+  const t = (en: string, cn: string) => zh ? `${en} ${cn}` : en;
+  const dt = (iso?: string) => zh && iso ? `${shortDate(iso)} (${zhDate(iso)})` : shortDate(iso);
+
   const cols = show.length >= 3 ? 'lg:grid-cols-3' : show.length === 2 ? 'lg:grid-cols-2' : '';
   return (
     <div className={`grid grid-cols-1 ${cols} gap-3 items-start`}>
@@ -139,11 +152,11 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
         return (
           <div key={stage} className={`rounded-2xl border ${meta.tone} p-3`}>
             <div className="flex items-center gap-2 mb-0.5">
-              <h3 className={`text-base font-bold ${meta.head}`}>{meta.title}</h3>
+              <h3 className={`text-base font-bold ${meta.head}`}>{meta.title}{zh && <span lang="zh-CN" className="ml-2">{meta.zh.title}</span>}</h3>
               <span className="ml-auto text-xs font-bold bg-white/80 rounded-full px-2 py-0.5 text-gray-700">{col.length}</span>
             </div>
-            <p className="text-xs text-gray-600 mb-2.5">{meta.hint}</p>
-            {col.length === 0 && <p className="text-sm text-gray-500 py-4 text-center">{meta.empty}</p>}
+            <p className="text-xs text-gray-600 mb-2.5">{meta.hint}{zh && <span lang="zh-CN" className="block">{meta.zh.hint}</span>}</p>
+            {col.length === 0 && <p className="text-sm text-gray-500 py-4 text-center">{meta.empty}{zh && <span lang="zh-CN" className="block">{meta.zh.empty}</span>}</p>}
             {/* As many cards per row as fit, so a wide panel is not one long stack. */}
             <div className="grid gap-2.5 items-start" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))' }}>
               {col.map(run => {
@@ -151,8 +164,8 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                 const fname = factoryNames[clean(run.product)];
                 const img = imageFor(run.product);
                 const open = form?.id === run.id ? form.kind : null;
-                const done = dueBadge(run.estCompletion, 'Done by', 'No completion date');
-                const arrive = dueBadge(run.eta, 'Arrives', 'No arrival date');
+                const done = dueBadge(run.estCompletion, 'Done by', 'No completion date', zh ? { word: '完成日期 ', none: '未填完成日期' } : undefined);
+                const arrive = dueBadge(run.eta, 'Arrives', 'No arrival date', zh ? { word: '预计到货 ', none: '未填到货日期' } : undefined);
                 return (
                   <div key={run.id} className="bg-white rounded-xl border border-gray-200 p-3 shadow-sm">
                     <div className="flex gap-3">
@@ -167,31 +180,31 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                             </span>
                           ))}
                         </div>
-                        <p className="text-xs text-gray-500 mt-1"><b className="text-gray-700">{run.units.toLocaleString()} units</b> total</p>
+                        <p className="text-xs text-gray-500 mt-1"><b className="text-gray-700">{run.units.toLocaleString()} units</b> total{zh && <span lang="zh-CN"> · 共 {run.units.toLocaleString()} 件</span>}</p>
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-2.5 text-xs text-gray-500">
                       {stage === 'ordered' && (
-                        <span>Approved{run.approvedBy ? ` by ${run.approvedBy}` : ''}{run.stageDate ? ` ${shortDate(run.stageDate)}` : ''}{run.eta ? ` · needed by ${shortDate(run.eta)}` : ''}</span>
+                        <span>{t('Approved', '已批准')}{run.approvedBy && !zh ? ` by ${run.approvedBy}` : ''}{run.stageDate ? ` ${dt(run.stageDate)}` : ''}{run.eta ? ` · ${t('needed by', '交货期限')} ${dt(run.eta)}` : ''}</span>
                       )}
                       {stage === 'production' && (
                         <>
                           <span className={`font-semibold rounded-full px-2 py-0.5 ${done.cls}`}>{done.label}</span>
                           <label className="flex items-center gap-1">
-                            Change
+                            {t('Change', '修改')}
                             <input type="date" value={run.estCompletion || ''} onChange={e => onUpdate(ids, { estCompletion: e.target.value })}
                               aria-label={`Estimated completion for ${run.product}`}
                               className="border border-gray-200 rounded-md px-1.5 py-1 text-xs text-gray-800" />
                           </label>
-                          {run.stageDate && <span>Started {shortDate(run.stageDate)}</span>}
+                          {run.stageDate && <span>{t('Started', '开工')} {dt(run.stageDate)}</span>}
                         </>
                       )}
                       {stage === 'shipped' && (
                         <>
                           <span className={`font-semibold rounded-full px-2 py-0.5 ${arrive.cls}`}>{arrive.label}</span>
-                          {run.stageDate && <span>Shipped {shortDate(run.stageDate)}</span>}
-                          {run.shipping && <span className="w-full text-gray-700 break-words">Shipping: <b>{run.shipping}</b></span>}
+                          {run.stageDate && <span>{t('Shipped', '发货')} {dt(run.stageDate)}</span>}
+                          {run.shipping && <span className="w-full text-gray-700 break-words">{t('Shipping', '物流')}: <b>{run.shipping}</b></span>}
                         </>
                       )}
                     </div>
@@ -209,27 +222,27 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                       <form onSubmit={e => { e.preventDefault(); onUpdate(ids, { stage: 'production', estCompletion: date }); setForm(null); }}
                         className="mt-2.5 p-2.5 rounded-lg bg-violet-50 border border-violet-200 flex flex-wrap items-end gap-2">
                         <label className="text-xs font-semibold text-gray-700 flex flex-col gap-1">
-                          When will it be finished?
+                          {t('When will it be finished?', '预计什么时候完成？')}
                           <input type="date" required value={date} onChange={e => setDate(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
                         </label>
-                        <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Start</button>
-                        <button type="button" onClick={() => setForm(null)} className="text-sm px-2 py-2 text-gray-500">Cancel</button>
+                        <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Start', '开始')}</button>
+                        <button type="button" onClick={() => setForm(null)} className="text-sm px-2 py-2 text-gray-500">{t('Cancel', '取消')}</button>
                       </form>
                     )}
                     {open === 'ship' && (
                       <form onSubmit={e => { e.preventDefault(); onUpdate(ids, { stage: 'shipped', shipping: note, eta: date }); setForm(null); }}
                         className="mt-2.5 p-2.5 rounded-lg bg-sky-50 border border-sky-200 flex flex-col gap-2">
                         <label className="text-xs font-semibold text-gray-700 flex flex-col gap-1">
-                          Carrier and tracking number
-                          <input type="text" value={note} onChange={e => setNote(e.target.value)} placeholder="DHL 1234567890, 4 boxes" className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
+                          {t('Carrier and tracking number', '物流公司和运单号')}
+                          <input type="text" value={note} onChange={e => setNote(e.target.value)} placeholder={t('DHL 1234567890, 4 boxes', '4箱')} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
                         </label>
                         <div className="flex flex-wrap items-end gap-2">
                           <label className="text-xs font-semibold text-gray-700 flex flex-col gap-1">
-                            Expected arrival
+                            {t('Expected arrival', '预计到货日期')}
                             <input type="date" value={date} onChange={e => setDate(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
                           </label>
-                          <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Mark shipped</button>
-                          <button type="button" onClick={() => setForm(null)} className="text-sm px-2 py-2 text-gray-500">Cancel</button>
+                          <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Mark shipped', '标记为已发货')}</button>
+                          <button type="button" onClick={() => setForm(null)} className="text-sm px-2 py-2 text-gray-500">{t('Cancel', '取消')}</button>
                         </div>
                       </form>
                     )}
@@ -238,11 +251,11 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                       <div className="flex items-center gap-2 mt-2.5">
                         {stage === 'ordered' && (
                           <button type="button" onClick={() => { setForm({ id: run.id, kind: 'start' }); setDate(run.estCompletion || plusDays(21)); }}
-                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Start production</button>
+                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Start production', '开始生产')}</button>
                         )}
                         {stage === 'production' && (
                           <button type="button" onClick={() => { setForm({ id: run.id, kind: 'ship' }); setDate(plusDays(7)); setNote(run.shipping || ''); }}
-                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">Finished — mark shipped</button>
+                            className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Finished — mark shipped', '已完成，标记发货')}</button>
                         )}
                         {stage === 'shipped' && mode === 'team' && (
                           <button type="button" onClick={() => onUpdate(ids, { stage: 'received' })}
@@ -250,11 +263,11 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                         )}
                         {stage === 'shipped' && (
                           <button type="button" onClick={() => { setForm({ id: run.id, kind: 'ship' }); setDate(run.eta || plusDays(7)); setNote(run.shipping || ''); }}
-                            className={`text-sm font-semibold px-3 py-2.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 ${mode === 'factory' ? 'flex-1' : ''}`}>Update shipping</button>
+                            className={`text-sm font-semibold px-3 py-2.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 ${mode === 'factory' ? 'flex-1' : ''}`}>{t('Update shipping', '更新物流信息')}</button>
                         )}
                         {stage !== 'ordered' && (
                           <button type="button" onClick={() => onUpdate(ids, { stage: stage === 'shipped' ? 'production' : 'ordered' })}
-                            title="Move back one step" aria-label="Move back one step"
+                            title={t('Move back one step', '退回上一步')} aria-label={t('Move back one step', '退回上一步')}
                             className="text-sm font-semibold px-3 py-2.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50">←</button>
                         )}
                       </div>
