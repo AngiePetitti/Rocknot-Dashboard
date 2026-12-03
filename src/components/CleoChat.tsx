@@ -90,7 +90,7 @@ function AnswerMarkdown({ text }: { text: string }) {
 // non-numeric asks (task creation, briefs).
 const THINKING_PHRASES = ['thinking…', 'putting that together…', 'on it…', 'working on it…', 'one sec…'];
 
-function ConversationView({ chat, asking, endRef }: { chat: ChatMsg[]; asking: boolean; endRef: React.RefObject<HTMLDivElement> }) {
+function ConversationView({ chat, asking, endRef, onEdit }: { chat: ChatMsg[]; asking: boolean; endRef: React.RefObject<HTMLDivElement>; onEdit?: (index: number) => void }) {
   // Pick a phrase per ask, and rotate if it runs long.
   const [thinkingPhrase, setThinkingPhrase] = useState(0);
   useEffect(() => {
@@ -102,7 +102,7 @@ function ConversationView({ chat, asking, endRef }: { chat: ChatMsg[]; asking: b
   return (
     <>
       {chat.map((msg, i) => (
-        <div key={i} className={`flex min-w-0 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+        <div key={i} className={`flex flex-col min-w-0 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
           <div className={`max-w-[92%] sm:max-w-[85%] min-w-0 rounded-2xl px-3.5 py-2.5 text-sm break-words ${
             msg.role === 'user' ? 'bg-violet-600 text-white leading-relaxed' : 'bg-gray-50 text-gray-700 border border-gray-100'
           }`}>
@@ -116,6 +116,11 @@ function ConversationView({ chat, asking, endRef }: { chat: ChatMsg[]; asking: b
             )}
             {msg.role === 'assistant' ? <AnswerMarkdown text={msg.content} /> : msg.content}
           </div>
+          {/* Edit a question you already asked: it comes back into the box,
+              and sending it replaces that message and everything after it. */}
+          {msg.role === 'user' && onEdit && !asking && (
+            <button type="button" onClick={() => onEdit(i)} title="Edit this question and ask it again" className="text-[11px] text-gray-400 hover:text-violet-600 mt-0.5 mr-1">✎ Edit</button>
+          )}
         </div>
       ))}
       {asking && (
@@ -373,14 +378,32 @@ export default function CleoChat() {
     return () => { cancelled = true; };
   }, [chatKey, sessionStatus]);
 
+  // Editing an earlier question: its index in `chat`. Sending replaces that
+  // message and every message after it (the server stores what it is sent).
+  const [editFrom, setEditFrom] = useState<number | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  function startEdit(i: number) {
+    const msg = chat[i];
+    if (!msg || msg.role !== 'user' || asking) return;
+    setQuestion(msg.content);
+    // Images saved earlier were stripped to a name only; only ones still in memory can be re-sent.
+    setPending((msg.images || []).filter(im => im.dataUrl).slice(0, 4));
+    setEditFrom(i);
+    setAskError(null);
+    setTimeout(() => inputRef.current?.focus(), 0);
+  }
+  function cancelEdit() { setEditFrom(null); setQuestion(''); setPending([]); }
+
   async function ask(q?: string) {
     const text = (q ?? question).trim();
     const images = q === undefined ? pending : [];
     if ((!text && !images.length) || asking) return;
-    const next: ChatMsg[] = [...chat, { role: 'user', content: text, ...(images.length ? { images } : {}) }];
+    const base = editFrom != null && q === undefined ? chat.slice(0, editFrom) : chat;
+    const next: ChatMsg[] = [...base, { role: 'user', content: text, ...(images.length ? { images } : {}) }];
     setChat(next);
     setQuestion('');
     setPending([]);
+    setEditFrom(null);
     setAsking(true);
     setAskError(null);
     // Save the question NOW (not after the answer): a refresh or a sleeping
@@ -704,7 +727,7 @@ export default function CleoChat() {
                 <p className="text-[10px] text-gray-400 mt-2">Opening a past conversation brings it back as the live chat; the one you were in is saved here. Conversations are kept with your login, across devices.</p>
               </div>
             )}
-            <ConversationView chat={chat} asking={asking} endRef={endRef} />
+            <ConversationView chat={chat} asking={asking} endRef={endRef} onEdit={startEdit} />
             {reportLink && (
               <div className="flex justify-start">
                 <a
@@ -737,6 +760,12 @@ export default function CleoChat() {
             </div>
           )}
 
+          {editFrom != null && (
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-amber-50 border-t border-amber-100 text-[11px] text-amber-800 shrink-0">
+              <span>Editing an earlier question. Ask replaces it and Cleo&apos;s answers after it.</span>
+              <button type="button" onClick={cancelEdit} className="font-semibold text-amber-900 hover:underline">Cancel</button>
+            </div>
+          )}
           {/* Input pinned at the bottom */}
           <form
             onSubmit={e => { e.preventDefault(); ask(); }}
@@ -756,10 +785,11 @@ export default function CleoChat() {
               📎
             </button>
             <input
+              ref={inputRef}
               type="text"
               value={question}
               onChange={e => setQuestion(e.target.value)}
-              placeholder={pending.length ? 'What should I do about this?' : 'Ask Cleo…'}
+              placeholder={editFrom != null ? 'Edit your question…' : pending.length ? 'What should I do about this?' : 'Ask Cleo…'}
               disabled={asking}
               className="flex-1 min-w-0 px-3.5 py-2.5 text-base md:text-sm border border-gray-200 rounded-xl bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-violet-300 disabled:opacity-60"
             />
