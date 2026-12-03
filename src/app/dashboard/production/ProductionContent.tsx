@@ -4,7 +4,7 @@ import { cachedJson } from '@/src/lib/clientCache';
 import { useEffect, useMemo, useState } from 'react';
 import Header from '@/src/components/Header';
 import { useClient } from '@/src/components/ClientProvider';
-import { RunStages, Photo, Lightbox, toRuns, clean, todayPst, plusDays, shortDate, zhDate, Line, RunPatch } from '@/src/components/production/RunCards';
+import { RunStages, Photo, Lightbox, toRuns, clean, todayPst, plusDays, shortDate, zhDate, Line, RunPatch, RefFile, RefFiles } from '@/src/components/production/RunCards';
 
 // ── Production Board ─────────────────────────────────────────────────────
 // The reorder workflow the team used to run from a Google Sheet, in four steps:
@@ -69,8 +69,8 @@ interface Group {
   daysLeft: number; // days of stock on the length closest to running out (0 = sold out; Infinity = nothing selling)
 }
 
-interface CustomItem { id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; addedBy: string; addedAt: string }
-interface CustomDraft { id?: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: string }[] }
+interface CustomItem { id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; files?: RefFile[]; addedBy: string; addedAt: string }
+interface CustomDraft { files: RefFile[]; id?: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: string }[] }
 
 function Picker<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { v: T; l: string }[]; onChange: (v: T) => void }) {
   return (
@@ -104,6 +104,35 @@ export default function ProductionContent() {
   const [custom, setCustom] = useState<CustomItem[]>([]);
   const [customForm, setCustomForm] = useState<CustomDraft | null>(null);
   const [customBusy, setCustomBusy] = useState('');
+  // Reference photos / videos: per placed order (by product key), and whether file storage is switched on.
+  const [attachments, setAttachments] = useState<Record<string, RefFile[]>>({});
+  const [uploadsOn, setUploadsOn] = useState(false);
+  const [uploading, setUploading] = useState('');
+  const [linkDraft, setLinkDraft] = useState('');
+  useEffect(() => { fetch('/api/production/upload').then(r => r.json()).then(d => setUploadsOn(Boolean(d?.enabled))).catch(() => {}); }, []);
+  async function addFiles(list: FileList | null) {
+    if (!list || !customForm) return;
+    setError('');
+    const { upload } = await import('@vercel/blob/client');
+    for (const file of Array.from(list)) {
+      const type = file.type.startsWith('video/') ? 'video' as const : file.type.startsWith('image/') ? 'image' as const : null;
+      if (!type) { setError(`${file.name} is not a photo or video.`); continue; }
+      if (file.size > 300 * 1024 * 1024) { setError(`${file.name} is larger than 300 MB.`); continue; }
+      setUploading(file.name);
+      try {
+        const blob = await upload(`production/${file.name}`, file, { access: 'public', handleUploadUrl: '/api/production/upload', onUploadProgress: e => setUploading(`${file.name} ${Math.round(e.percentage)}%`) });
+        setCustomForm(prev => prev ? { ...prev, files: [...prev.files, { url: blob.url, name: file.name, type }].slice(0, 12) } : prev);
+      } catch { setError(`${file.name} did not upload. Try again.`); }
+    }
+    setUploading('');
+  }
+  function addLink() {
+    const url = linkDraft.trim();
+    if (!customForm || !url) return;
+    if (!/^https:\/\/\S+$/.test(url)) { setError('Paste a full link that starts with https://'); return; }
+    setCustomForm({ ...customForm, files: [...customForm.files, { url, name: url.replace(/^https:\/\//, '').slice(0, 60), type: 'link' as const }].slice(0, 12) });
+    setLinkDraft('');
+  }
   // Show Chinese beside the English across the whole board (remembered per browser).
   const [zh, setZh] = useState(false);
   useEffect(() => { try { setZh(window.localStorage.getItem('pb_zh') === '1'); } catch { /* private mode */ } }, []);
@@ -157,7 +186,7 @@ export default function ProductionContent() {
   useEffect(() => {
     loadReorders();
     fetch('/api/production', { cache: 'no-store' }).then(r => r.json())
-      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom);
+      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom); if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
         const plan = d?.canPlan !== false; setCanPlan(plan); setCanManage(Boolean(d?.canManage)); setPlanners(Array.isArray(d?.planners) ? d.planners : []); })
       .catch(() => {});
     fetch('/api/discontinued', { cache: 'no-store' }).then(r => r.json())
@@ -375,6 +404,7 @@ export default function ProductionContent() {
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setError(d?.error || 'That did not save. Try again.'); return false; }
       if (Array.isArray(d?.custom)) setCustom(d.custom);
+      if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
       return true;
     } catch { setError('That did not save. Check your connection and try again.'); return false; }
   }
@@ -383,7 +413,7 @@ export default function ProductionContent() {
     const lines = customForm.lines.map(l => ({ option: l.option.trim(), qty: Math.max(0, Math.round(Number(l.qty) || 0)) })).filter(l => l.qty > 0);
     if (!customForm.name.trim() || lines.length === 0) { setError('Add a name and at least one quantity.'); return; }
     setCustomBusy('form'); setError('');
-    if (await postCustom({ custom: { id: customForm.id, kind: customForm.kind, name: customForm.name, note: customForm.note, lines } })) setCustomForm(null);
+    if (await postCustom({ custom: { id: customForm.id, kind: customForm.kind, name: customForm.name, note: customForm.note, lines, files: customForm.files } })) setCustomForm(null);
     setCustomBusy('');
   }
   async function removeCustom(c: CustomItem) {
@@ -402,11 +432,12 @@ export default function ProductionContent() {
         body: JSON.stringify({ lines: c.lines.map(l => ({ product, variant: l.option, qty: l.qty })), orderedDate: todayPst(), eta: plusDays(30) }),
       });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) { setError(d?.error || 'Could not send it for approval. Try again.'); return; }
+      if (!res.ok) { setError(d?.error || 'Could not place the order. Try again.'); return; }
       if (Array.isArray(d?.reorders)) setReorders(prev => [...prev, ...d.reorders]);
+      if (c.files?.length) await postCustom({ attachKey: clean(product), files: c.files });
       await postCustom({ removeCustom: c.id });
       loadReorders();
-    } catch { setError('Could not send it for approval. Check your connection and try again.'); }
+    } catch { setError('Could not place the order. Check your connection and try again.'); }
     finally { setCustomBusy(''); }
   }
 
@@ -446,7 +477,7 @@ export default function ProductionContent() {
   // a photo: exact product first, then the closest name containing it.
   const imageFor = (product: string) => {
     const k = clean(product);
-    const exact = imageByProduct.get(k);
+    const exact = imageByProduct.get(k) || attachments[k]?.find(f => f.type === 'image')?.url;
     if (exact) return exact;
     let best = '';
     imageByProduct.forEach((url, key) => { if (!best && k.length >= 6 && (key.startsWith(k) || k.startsWith(key))) best = url; });
@@ -492,11 +523,13 @@ export default function ProductionContent() {
     { key: 'factory' as const, step: 3, label: t('Factory queue', '工厂待开工'),            count: queueCount },
     { key: 'making' as const,  step: 4, label: t('In production & shipping', '生产与发货'), count: makingCount },
   ];
-  const TABS = ALL_TABS;
+  // Orders now go straight to the factory queue. The approval step only shows
+  // while requests made before that change are still waiting in it.
+  const TABS = ALL_TABS.filter(tb => tb.key !== 'approve' || pendingRuns.length > 0).map((tb, i) => ({ ...tb, step: i + 1 }));
   const viewOnly = canPlan === false;
   const viewOnlyNote = viewOnly && (
     <p className="mb-3 bg-gray-100 border border-gray-200 rounded-xl px-4 py-2.5 text-sm text-gray-700">
-      🔒 <b>{t('View only.', '仅供查看。')}</b> {t('Only Angie and Orly can order and approve here. You can look, search and filter, but not change anything.', '只有 Angie 和 Orly 可以在这里下单和批准。你可以查看、搜索和筛选，但不能修改。')}
+      🔒 <b>{t('View only.', '仅供查看。')}</b> {t('Only Angie and Orly can place orders here. You can look, search and filter, but not change anything.', '只有 Angie 和 Orly 可以在这里下单。你可以查看、搜索和筛选，但不能修改。')}
     </p>
   );
 
@@ -504,7 +537,7 @@ export default function ProductionContent() {
     <div>
       <Header
         title={t('Production Board', '生产看板')}
-        subtitle={t('What needs ordering from selling pace, what is waiting for approval, and where each order is at the factory.', '根据销售速度显示需要下单的产品、待批准的订单，以及每个订单在工厂的进度。')}
+        subtitle={t('What needs ordering from selling pace, and where each order is at the factory.', '根据销售速度显示需要下单的产品，以及每个订单在工厂的进度。')}
       />
       <div className="flex justify-end -mt-2 mb-3">
         <button type="button" onClick={toggleZh} aria-pressed={zh}
@@ -526,11 +559,11 @@ export default function ProductionContent() {
       )}
 
       {/* ── The four steps ── */}
-      <div role="tablist" aria-label="Production steps" className={`grid grid-cols-2 lg:grid-cols-4 gap-2 ${canManage ? 'mb-2' : 'mb-5'}`}>
+      <div role="tablist" aria-label="Production steps" className={`grid grid-cols-2 ${TABS.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-2 ${canManage ? 'mb-2' : 'mb-5'}`}>
         {TABS.map(tb => (
           <button key={tb.key} type="button" role="tab" aria-selected={tab === tb.key} onClick={() => setTab(tb.key)}
             className={`text-left rounded-xl border px-3 py-2.5 ${tab === tb.key ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
-            <span className={`block text-xs ${tab === tb.key ? 'text-violet-200' : 'text-gray-400'}`}>{zh ? `Step ${tb.step} 第${tb.step}步` : `Step ${tb.step}`}{viewOnly && tb.step <= 2 ? ` · 🔒 ${t('view only', '仅查看')}` : ''}</span>
+            <span className={`block text-xs ${tab === tb.key ? 'text-violet-200' : 'text-gray-400'}`}>{zh ? `Step ${tb.step} 第${tb.step}步` : `Step ${tb.step}`}{viewOnly && (tb.key === 'need' || tb.key === 'approve') ? ` · 🔒 ${t('view only', '仅查看')}` : ''}</span>
             <span className="flex items-center gap-2">
               <span className="text-sm font-bold leading-tight">{tb.label}</span>
               <span className={`ml-auto text-xs font-bold rounded-full px-2 py-0.5 ${tab === tb.key ? 'bg-white text-violet-700' : tb.count > 0 && tb.key === 'approve' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-700'}`}>{tb.count}</span>
@@ -543,13 +576,13 @@ export default function ProductionContent() {
         <div className="mb-5 text-xs text-gray-500">
           {plannerDraft === null ? (
             <p>
-              🔒 {t('Steps 1 and 2 can only be changed by you', '第1、2步仅限你修改')}{planners.length > 0 ? ` + ${planners.join(', ')}` : ''}. {t('Everyone else can view them but not change anything.', '其他成员只能查看，不能修改。')}{' '}
+              🔒 {t('Step 1 (placing orders) can only be changed by you', '第1步（下单）仅限你修改')}{planners.length > 0 ? ` + ${planners.join(', ')}` : ''}. {t('Everyone else can view it but not change anything.', '其他成员只能查看，不能修改。')}{' '}
               <button type="button" onClick={() => setPlannerDraft(planners.join(', '))} className="font-semibold text-violet-700 hover:text-violet-900">{t('Change who', '修改名单')}</button>
             </p>
           ) : (
             <form onSubmit={e => { e.preventDefault(); savePlanners(); }} className="flex flex-wrap items-center gap-2">
               <label className="flex-1 min-w-[240px] flex flex-col gap-1">
-                {t('Login emails that can also change steps 1 and 2 (comma between each)', '可修改第1、2步的登录邮箱（用逗号分隔）')}
+                {t('Login emails that can also place orders (comma between each)', '可以下单的登录邮箱（用逗号分隔）')}
                 <input autoFocus type="text" value={plannerDraft} onChange={e => setPlannerDraft(e.target.value)} placeholder="orly@example.com"
                   className="border border-gray-300 rounded-md px-2 py-1.5 text-sm text-gray-800" />
               </label>
@@ -629,7 +662,7 @@ export default function ProductionContent() {
         <section aria-label="Factory queue">
           <div className="bg-white border border-gray-200 rounded-2xl px-4 py-3 mb-4">
             <p className="text-sm font-bold text-gray-900">{t('The factory’s own page', '工厂专用页面')}</p>
-            <p className="text-xs text-gray-600 mt-0.5 mb-2">{t('Send the factory this private link. It needs no login and shows only approved orders, with photos. They tap Start production, set the completion date, and add shipping details there. Anyone with the link can update statuses, so share it only with the factory.', '把这个私密链接发给工厂。无需登录，只显示已批准的订单和图片。工厂可在页面上开始生产、填写完成日期和物流信息。任何有链接的人都能更新状态，请只发给工厂。')}</p>
+            <p className="text-xs text-gray-600 mt-0.5 mb-2">{t('Send the factory this private link. It needs no login and shows only placed orders, with photos. They tap Start production, set the completion date, and add shipping details there. Anyone with the link can update statuses, so share it only with the factory.', '把这个私密链接发给工厂。无需登录，只显示已批准的订单和图片。工厂可在页面上开始生产、填写完成日期和物流信息。任何有链接的人都能更新状态，请只发给工厂。')}</p>
             {factoryUrl ? (
               <div className="flex flex-wrap items-center gap-2">
                 <code className="flex-1 min-w-[200px] text-xs bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-2 text-gray-700 break-all">{factoryUrl}</code>
@@ -639,7 +672,7 @@ export default function ProductionContent() {
               </div>
             ) : <p className="text-xs text-gray-500">{t('The link is not available yet. Reload the page.', '链接暂不可用，请刷新页面。')}</p>}
           </div>
-          <RunStages runs={runs} show={['ordered']} mode="team" imageFor={imageFor} factoryNames={factoryNames}
+          <RunStages runs={runs} show={['ordered']} mode="team" imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} factoryNames={factoryNames}
             onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} canPlan={canPlan !== false} />
         </section>
       )}
@@ -647,7 +680,7 @@ export default function ProductionContent() {
       {/* ── Step 4: being made, then on its way ── */}
       {tab === 'making' && (
         <section aria-label="In production and shipping">
-          <RunStages runs={runs} show={['production', 'shipped']} mode="team" imageFor={imageFor} factoryNames={factoryNames}
+          <RunStages runs={runs} show={['production', 'shipped']} mode="team" imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} factoryNames={factoryNames}
             onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} canPlan={canPlan !== false} />
           {receivedRuns.length > 0 && (
             <div className="mt-3">
@@ -720,12 +753,12 @@ export default function ProductionContent() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <div className="min-w-0 flex-1">
               <h3 className="text-sm font-bold text-gray-900">{t('New arrivals and samples', '新品和样品')}{custom.length > 0 && <span className="ml-2 text-xs font-bold rounded-full px-1.5 py-0.5 bg-violet-100 text-violet-700">{custom.length}</span>}</h3>
-              <p className="text-xs text-gray-500">{t('For things that are not in Shopify yet. Add them here, then send them for approval like any other order.', '用于尚未上架 Shopify 的产品。在此添加，然后像其他订单一样提交审批。')}</p>
+              <p className="text-xs text-gray-500">{t('For things that are not in Shopify yet. Add them here, then place the order and it goes to the factory queue.', '用于尚未上架 Shopify 的产品。在此添加，然后下单，订单会进入工厂待开工。')}</p>
             </div>
             {!customForm && !viewOnly && (
               <div className="flex gap-2">
-                <button type="button" onClick={() => setCustomForm({ kind: 'new', name: '', note: '', lines: [{ option: '', qty: '' }] })} className="text-sm font-semibold px-3 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white">+ {t('New arrival', '新品')}</button>
-                <button type="button" onClick={() => setCustomForm({ kind: 'sample', name: '', note: '', lines: [{ option: '', qty: '' }] })} className="text-sm font-semibold px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50">+ {t('Sample', '样品')}</button>
+                <button type="button" onClick={() => setCustomForm({ kind: 'new', name: '', note: '', files: [], lines: [{ option: '', qty: '' }] })} className="text-sm font-semibold px-3 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white">+ {t('New arrival', '新品')}</button>
+                <button type="button" onClick={() => setCustomForm({ kind: 'sample', name: '', note: '', files: [], lines: [{ option: '', qty: '' }] })} className="text-sm font-semibold px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50">+ {t('Sample', '样品')}</button>
               </div>
             )}
           </div>
@@ -767,8 +800,26 @@ export default function ProductionContent() {
                 <input value={customForm.note} onChange={e => setCustomForm({ ...customForm, note: e.target.value })} maxLength={300} placeholder="e.g. match the gold of Champagne Bubbles"
                   className="mt-1 block w-full text-sm font-normal border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-300" />
               </label>
+              <div>
+                <p className="text-xs font-semibold text-gray-600">{t('Reference photos and videos (optional)', '参考图片和视频（可不填）')}</p>
+                <p className="text-xs text-gray-500 mb-1.5">{t('Design ideas, inspiration, sketches. The factory sees these on the order.', '设计想法、灵感、草图。工厂会在订单上看到这些。')}</p>
+                <RefFiles files={customForm.files} onZoom={setZoom} onRemove={i => setCustomForm({ ...customForm, files: customForm.files.filter((_, j) => j !== i) })} />
+                <div className="flex flex-wrap items-center gap-2 mt-2">
+                  {uploadsOn ? (
+                    <label className={`text-sm font-semibold px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50 cursor-pointer ${uploading ? 'opacity-60 pointer-events-none' : ''}`}>
+                      {uploading ? `${t('Uploading', '上传中')} ${uploading}` : `+ ${t('Add photos or videos', '添加图片或视频')}`}
+                      <input type="file" accept="image/*,video/*" multiple className="sr-only" disabled={!!uploading} onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
+                    </label>
+                  ) : (
+                    <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">{t('File upload is not switched on yet (it needs a storage setting in Vercel). Until then, paste links.', '文件上传尚未开启。目前请粘贴链接。')}</p>
+                  )}
+                  <input value={linkDraft} onChange={e => setLinkDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addLink(); } }} placeholder={t('or paste a link (https://…)', '或粘贴链接')} aria-label="Reference link"
+                    className="flex-1 min-w-[180px] text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-300" />
+                  <button type="button" onClick={addLink} disabled={!linkDraft.trim()} className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-200 text-gray-700 disabled:opacity-40">{t('Add link', '添加链接')}</button>
+                </div>
+              </div>
               <div className="flex gap-2">
-                <button type="button" onClick={saveCustom} disabled={customBusy === 'form'} className="text-sm font-semibold px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{customBusy === 'form' ? t('Saving…', '保存中…') : t('Add to Needs ordering', '加入待下单')}</button>
+                <button type="button" onClick={saveCustom} disabled={customBusy === 'form' || !!uploading} className="text-sm font-semibold px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{customBusy === 'form' ? t('Saving…', '保存中…') : t('Add to Needs ordering', '加入待下单')}</button>
                 <button type="button" onClick={() => setCustomForm(null)} className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-200 text-gray-700">{t('Cancel', '取消')}</button>
               </div>
             </div>
@@ -786,10 +837,11 @@ export default function ProductionContent() {
                     {c.lines.map((l, i) => <li key={i} className="flex justify-between gap-3"><span className="min-w-0 break-words">{l.option || t('One option', '单一款式')}</span><b className="tabular-nums">{l.qty.toLocaleString()}</b></li>)}
                   </ul>
                   {c.note && <p className="text-xs text-gray-500 break-words">{c.note}</p>}
+                  <RefFiles files={c.files || []} onZoom={setZoom} />
                   <p className="text-[11px] text-gray-400">{t('Added', '添加于')} {dt(c.addedAt)}{c.addedBy ? ` · ${c.addedBy}` : ''}</p>
                   <div className="mt-auto flex flex-wrap items-center gap-2">
-                    <button type="button" onClick={() => sendCustom(c)} disabled={customBusy === c.id} className="text-sm font-semibold px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{customBusy === c.id ? t('Sending…', '提交中…') : t('Send for approval', '提交审批')}</button>
-                    <button type="button" onClick={() => setCustomForm({ id: c.id, kind: c.kind, name: c.name, note: c.note, lines: c.lines.map(l => ({ option: l.option, qty: String(l.qty) })) })} className="text-xs font-semibold text-gray-600 hover:text-gray-900">{t('Edit', '修改')}</button>
+                    <button type="button" onClick={() => sendCustom(c)} disabled={customBusy === c.id} className="text-sm font-semibold px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{customBusy === c.id ? t('Sending…', '提交中…') : t('Place order', '下单')}</button>
+                    <button type="button" onClick={() => setCustomForm({ id: c.id, kind: c.kind, name: c.name, note: c.note, files: c.files || [], lines: c.lines.map(l => ({ option: l.option, qty: String(l.qty) })) })} className="text-xs font-semibold text-gray-600 hover:text-gray-900">{t('Edit', '修改')}</button>
                     <button type="button" onClick={() => removeCustom(c)} disabled={customBusy === c.id} className="text-xs text-gray-400 hover:text-red-600">{t('Remove', '删除')}</button>
                   </div>
                 </article>
@@ -969,7 +1021,7 @@ export default function ProductionContent() {
                   </label>
                   <button type="button" disabled={selected.length === 0 || savingGroup === g.key || !storeReady} onClick={() => createRun(g)}
                     className="text-sm font-bold px-4 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:bg-gray-200 disabled:text-gray-400">
-                    {savingGroup === g.key ? t('Sending…', '提交中…') : t('Send for approval', '提交批准')}
+                    {savingGroup === g.key ? t('Sending…', '提交中…') : t('Place order', '下单')}
                   </button>
                 </div>
               </article>

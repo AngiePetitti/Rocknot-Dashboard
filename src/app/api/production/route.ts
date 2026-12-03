@@ -25,7 +25,23 @@ export const dynamic = 'force-dynamic';
 //                  for approval.
 const DOC = 'production_board';
 
-interface CustomItem { id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; addedBy: string; addedAt: string }
+// A reference photo, video or link attached to a new arrival or sample.
+interface RefFile { url: string; name: string; type: 'image' | 'video' | 'link' }
+function readFiles(v: unknown): RefFile[] {
+  if (!Array.isArray(v)) return [];
+  return (v as Partial<RefFile>[])
+    .filter(f => f && typeof f.url === 'string' && /^https:\/\/\S+$/.test(f.url) && f.url.length < 600)
+    .map(f => ({ url: f.url as string, name: typeof f.name === 'string' ? f.name.slice(0, 120) : '', type: f.type === 'image' || f.type === 'video' ? f.type : 'link' as const }))
+    .slice(0, 12);
+}
+function readAttachments(v: unknown): Record<string, RefFile[]> {
+  const out: Record<string, RefFile[]> = {};
+  if (!v || typeof v !== 'object') return out;
+  for (const [k, f] of Object.entries(v as Record<string, unknown>)) { const files = readFiles(f); if (files.length) out[k] = files; }
+  return out;
+}
+
+interface CustomItem { files: RefFile[]; id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; addedBy: string; addedAt: string }
 
 function readCustom(v: unknown): CustomItem[] {
   if (!Array.isArray(v)) return [];
@@ -36,14 +52,14 @@ function readCustom(v: unknown): CustomItem[] {
       .map(l => ({ option: String(l?.option ?? '').trim().slice(0, 80), qty: Math.max(0, Math.round(Number(l?.qty) || 0)) }))
       .filter(l => l.qty > 0).slice(0, 30);
     if (lines.length === 0) continue;
-    out.push({ id: c.id, kind: c.kind === 'sample' ? 'sample' : 'new', name: c.name.trim().slice(0, 120), note: typeof c.note === 'string' ? c.note.trim().slice(0, 300) : '', lines,
+    out.push({ id: c.id, kind: c.kind === 'sample' ? 'sample' : 'new', name: c.name.trim().slice(0, 120), note: typeof c.note === 'string' ? c.note.trim().slice(0, 300) : '', lines, files: readFiles(c.files),
       addedBy: typeof c.addedBy === 'string' ? c.addedBy : '', addedAt: typeof c.addedAt === 'string' ? c.addedAt : '' });
   }
   return out;
 }
 
 interface Season { until: string; note: string }
-interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[] }
+interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[]; attachments: Record<string, RefFile[]> }
 
 function readSeasonal(v: unknown): Record<string, Season> {
   const out: Record<string, Season> = {};
@@ -56,7 +72,7 @@ function readSeasonal(v: unknown): Record<string, Season> {
 
 async function load(): Promise<BoardMeta> {
   const raw = await loadDoc(DOC);
-  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [] };
+  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {} };
   try {
     const parsed = JSON.parse(raw) as Partial<BoardMeta>;
     return {
@@ -65,14 +81,15 @@ async function load(): Promise<BoardMeta> {
       seasonal: readSeasonal(parsed.seasonal),
       planners: cleanEmails(parsed.planners),
       custom: readCustom(parsed.custom),
+      attachments: readAttachments(parsed.attachments),
     };
   } catch {
-    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [] };
+    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {} };
   }
 }
 
 export async function GET() {
-  if (!isChatStoreConfigured()) return NextResponse.json({ configured: false, factoryNames: {}, pinned: [], seasonal: {}, custom: [] });
+  if (!isChatStoreConfigured()) return NextResponse.json({ configured: false, factoryNames: {}, pinned: [], seasonal: {}, custom: [], attachments: {} });
   try {
     // The factory's private link (created the first time the board loads).
     const factoryToken = await getFactoryToken(true).catch(() => null);
@@ -87,7 +104,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Storage not configured' }, { status: 500 });
-  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string };
+  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; attachKey?: string; files?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -122,6 +139,10 @@ export async function POST(req: NextRequest) {
       const [item] = readCustom([{ ...body.custom, id, addedBy: session?.user?.email?.split('@')[0] || '', addedAt: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }) }]);
       if (!item) return NextResponse.json({ error: 'A name and at least one quantity are required' }, { status: 400 });
       meta.custom = [...meta.custom.filter(c => c.id !== id), item];
+    } else if (typeof body.attachKey === 'string' && body.attachKey) {
+      // Reference files for an order that has been placed, by product key.
+      const files = readFiles(body.files);
+      if (files.length) meta.attachments[body.attachKey] = files; else delete meta.attachments[body.attachKey];
     } else if (typeof body.removeCustom === 'string' && body.removeCustom) {
       meta.custom = meta.custom.filter(c => c.id !== body.removeCustom);
     } else if (Array.isArray(body.planners)) {

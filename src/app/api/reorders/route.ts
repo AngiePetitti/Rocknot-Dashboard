@@ -35,17 +35,18 @@ export async function POST(req: NextRequest) {
 
   // Production Board: one production run = several lines (the priority length
   // plus the other lengths made from the same material), sharing one PO id.
-  // It starts as a REQUEST ('pending') — nothing goes to the factory until
-  // it is approved.
+  // It goes straight to the factory queue ('ordered'): the separate approval
+  // step was dropped, since only planners can place an order in the first place.
+  // (Older rows may still be 'pending' and are approved from the board.)
   if (Array.isArray(body.lines)) {
-    if (!(await boardAccess()).canPlan) return NextResponse.json({ error: 'Only the people who plan production can send orders for approval' }, { status: 403 });
+    if (!(await boardAccess()).canPlan) return NextResponse.json({ error: 'Only the people who plan production can place orders' }, { status: 403 });
     const lines = body.lines
       .map(l => ({ product: (l.product || '').trim(), variant: (l.variant || '').trim(), qty: Math.max(0, Math.round(Number(l.qty) || 0)) }))
       .filter(l => l.product && l.qty > 0);
     if (lines.length === 0) return NextResponse.json({ error: 'At least one line with a positive quantity is required' }, { status: 400 });
     const po = `run_${Date.now().toString(36)}`;
     try {
-      const reorders = await addReorders(lines.map(l => ({ ...l, orderedDate, orderedBy, eta, po, stage: 'pending' as const, stageDate: today })));
+      const reorders = await addReorders(lines.map(l => ({ ...l, orderedDate, orderedBy, eta, po, stage: 'ordered' as const, approvedBy: orderedBy, stageDate: today })));
       return NextResponse.json({ ok: true, po, reorders });
     } catch (err) {
       return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });

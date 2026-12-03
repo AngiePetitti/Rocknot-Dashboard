@@ -32,6 +32,38 @@ export const plusDays = (n: number) => { const d = new Date(); d.setDate(d.getDa
 export const shortDate = (iso?: string) => iso ? new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
 export const thumb = (url: string, w: number) => url ? `${url}${url.includes('?') ? '&' : '?'}width=${w}` : '';
 
+/** A reference photo, video or link attached to a new arrival or sample. */
+export interface RefFile { url: string; name: string; type: 'image' | 'video' | 'link' }
+
+/** Reference files as a row of thumbnails: photos enlarge, videos and links open in a new tab. */
+export function RefFiles({ files, onZoom, label, onRemove }: { files: RefFile[]; onZoom?: (z: { url: string; name: string }) => void; label?: string; onRemove?: (i: number) => void }) {
+  if (!files.length) return null;
+  return (
+    <div className="mt-2">
+      {label && <p className="text-xs font-semibold text-gray-600 mb-1">{label}</p>}
+      <div className="flex flex-wrap gap-1.5">
+        {files.map((f, i) => (
+          <span key={f.url + i} className="relative">
+            {f.type === 'image' ? (
+              <button type="button" onClick={() => onZoom ? onZoom({ url: f.url, name: f.name || 'Reference photo' }) : window.open(f.url, '_blank', 'noopener')} aria-label={`Open photo ${f.name}`}
+                className="block w-14 h-14 rounded-lg overflow-hidden border border-gray-200 bg-gray-50">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={f.url} alt="" loading="lazy" className="w-full h-full object-cover" />
+              </button>
+            ) : (
+              <a href={f.url} target="_blank" rel="noreferrer" title={f.name}
+                className="flex flex-col items-center justify-center w-14 h-14 rounded-lg border border-gray-200 bg-gray-800 text-white text-[10px] font-semibold leading-tight text-center">
+                <span className="text-base leading-none">{f.type === 'video' ? '▶' : '🔗'}</span>{f.type === 'video' ? 'Video 视频' : 'Link 链接'}
+              </a>
+            )}
+            {onRemove && <button type="button" onClick={() => onRemove(i)} aria-label={`Remove ${f.name || 'file'}`} className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-white border border-gray-300 text-gray-600 text-xs leading-none hover:text-red-600">×</button>}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Lines ordered together share a PO id; older lines group by product + order date. */
 export function toRuns(lines: Line[]): Run[] {
   const m = new Map<string, Run>();
@@ -186,8 +218,8 @@ function PrintSheet({ runs, brand, imageFor, factoryNames, onDone }: {
 }
 
 const STAGE_META: Record<'ordered' | 'production' | 'shipped', { title: string; hint: string; tone: string; head: string; empty: string; zh: { title: string; hint: string; empty: string } }> = {
-  ordered:    { title: 'Ready to start',  hint: 'Approved. Waiting for the factory to begin.',           tone: 'border-amber-200 bg-amber-50',   head: 'text-amber-900',  empty: 'No approved orders waiting to start.',
-                zh: { title: '待开工', hint: '已批准，等待工厂开始生产。', empty: '没有待开工的订单。' } },
+  ordered:    { title: 'Ready to start',  hint: 'Ordered. Waiting for the factory to begin.',           tone: 'border-amber-200 bg-amber-50',   head: 'text-amber-900',  empty: 'No orders waiting to start.',
+                zh: { title: '待开工', hint: '已下单，等待工厂开始生产。', empty: '没有待开工的订单。' } },
   production: { title: 'In production',   hint: 'Being made now. Keep the completion date up to date.',  tone: 'border-violet-200 bg-violet-50', head: 'text-violet-900', empty: 'Nothing in production.',
                 zh: { title: '生产中', hint: '正在生产，请及时更新完成日期。', empty: '没有生产中的订单。' } },
   shipped:    { title: 'Shipped',         hint: 'Finished and on its way.',                              tone: 'border-sky-200 bg-sky-50',       head: 'text-sky-900',    empty: 'Nothing in transit.',
@@ -199,6 +231,8 @@ interface StagesProps {
   show: Array<'ordered' | 'production' | 'shipped'>;
   mode: 'team' | 'factory';
   imageFor: (product: string) => string;
+  /** Reference photos / videos attached to a new arrival or sample. */
+  filesFor?: (product: string) => RefFile[];
   factoryNames: Record<string, string>;
   onUpdate: (ids: string[], patch: RunPatch) => void | Promise<void>;
   onRemove?: (ids: string[], name: string) => void;
@@ -212,7 +246,7 @@ interface StagesProps {
   canPlan?: boolean;
 }
 
-export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote, bilingual, canPlan = true }: StagesProps) {
+export function RunStages({ runs, show, mode, imageFor, filesFor, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote, bilingual, canPlan = true }: StagesProps) {
   // Which card has its "start" / "ship" form open, and the form's values.
   const [form, setForm] = useState<{ id: string; kind: 'start' | 'ship' } | null>(null);
   const [date, setDate] = useState('');
@@ -288,10 +322,11 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                         <p className="text-xs text-gray-500 mt-1"><b className="text-gray-700">{run.units.toLocaleString()} units</b> total{zh && <span lang="zh-CN"> · 共 {run.units.toLocaleString()} 件</span>}</p>
                       </div>
                     </div>
+                    {filesFor && <RefFiles files={filesFor(run.product)} onZoom={onZoom} label={t('Reference photos and videos', '参考图片和视频')} />}
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-2.5 text-xs text-gray-500">
                       {stage === 'ordered' && (
-                        <span>{t('Approved', '已批准')}{run.approvedBy && mode === 'team' ? ` by ${run.approvedBy}` : ''}{run.stageDate ? ` ${dt(run.stageDate)}` : ''}{run.eta ? ` · ${t('needed by', '交货期限')} ${dt(run.eta)}` : ''}</span>
+                        <span>{t('Ordered', '已下单')}{(run.approvedBy || run.orderedBy) && mode === 'team' ? ` by ${run.approvedBy || run.orderedBy}` : ''}{run.stageDate ? ` ${dt(run.stageDate)}` : ''}{run.eta ? ` · ${t('needed by', '交货期限')} ${dt(run.eta)}` : ''}</span>
                       )}
                       {stage === 'production' && (
                         <>
@@ -413,8 +448,7 @@ export function RunStages({ runs, show, mode, imageFor, factoryNames, onUpdate, 
                       <div className="flex items-center gap-3 mt-2 text-xs">
                         <button type="button" onClick={() => setPrinting([run])} className="font-semibold text-gray-500 hover:text-gray-800">{t('Print PO', '打印订单')}</button>
                         <button type="button" onClick={() => copyRun(run)} className="font-semibold text-gray-500 hover:text-gray-800">{copied === run.id ? t('Copied', '已复制') : t('Copy as text', '复制文本')}</button>
-                        {stage === 'ordered' && canPlan && <button type="button" onClick={() => onUpdate(ids, { stage: 'pending' })} className="font-semibold text-gray-500 hover:text-gray-800">{t('Back to approval', '退回批准')}</button>}
-                        {onRemove && <button type="button" onClick={() => onRemove(ids, run.product)} className="ml-auto text-gray-400 hover:text-red-600">{t('Remove', '删除')}</button>}
+                        {onRemove && (stage !== 'ordered' || canPlan) && <button type="button" onClick={() => onRemove(ids, run.product)} className="ml-auto text-gray-400 hover:text-red-600">{stage === 'ordered' ? t('Cancel order', '取消订单') : t('Remove', '删除')}</button>}
                       </div>
                     )}
                   </div>
