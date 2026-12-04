@@ -157,6 +157,29 @@ export default function ProductionContent() {
     }
     setUploading('');
   }
+  // Photos and videos added straight onto an order card (e.g. a new arrival that has no Shopify photo yet).
+  async function addRunFiles(product: string, list: File[], progress: (note: string) => void): Promise<string> {
+    if (!uploadsOn) return 'File upload is not switched on yet.';
+    const key = clean(product);
+    const added: RefFile[] = [];
+    let problem = '';
+    const { upload } = await import('@vercel/blob/client');
+    for (const file of list) {
+      const type = file.type.startsWith('video/') ? 'video' as const : file.type.startsWith('image/') ? 'image' as const : null;
+      if (!type) { problem = `${file.name} is not a photo or video.`; continue; }
+      if (file.size > 300 * 1024 * 1024) { problem = `${file.name} is larger than 300 MB.`; continue; }
+      try {
+        const blob = await upload(`production/${file.name}`, file, { access: 'public', handleUploadUrl: '/api/production/upload', onUploadProgress: e => progress(`Uploading ${file.name} ${Math.round(e.percentage)}%`) });
+        added.push({ url: blob.url, name: file.name, type });
+      } catch (err) { problem = `${file.name} did not upload${err instanceof Error && err.message ? `: ${err.message}` : ''}. Try again.`; }
+    }
+    if (added.length && !(await postCustom({ attachKey: key, files: [...(attachments[key] || []), ...added].slice(0, 12) }))) return 'The upload did not save. Try again.';
+    return problem;
+  }
+  function removeRunFile(product: string, index: number) {
+    const key = clean(product);
+    postCustom({ attachKey: key, files: (attachments[key] || []).filter((_, i) => i !== index) });
+  }
   function addLink() {
     const url = linkDraft.trim();
     if (!customForm || !url) return;
@@ -736,7 +759,7 @@ export default function ProductionContent() {
               </div>
             ) : <p className="text-xs text-gray-500">{t('The link is not available yet. Reload the page.', '链接暂不可用，请刷新页面。')}</p>}
           </div>
-          <RunStages runs={runs} show={['ordered']} mode="team" imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} factoryNames={factoryNames}
+          <RunStages runs={runs} show={['ordered']} mode="team" imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} onAddFiles={canPlan !== false ? addRunFiles : undefined} onRemoveFile={canPlan !== false ? removeRunFile : undefined} factoryNames={factoryNames}
             onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} canPlan={canPlan !== false} />
         </section>
       )}
@@ -744,7 +767,7 @@ export default function ProductionContent() {
       {/* ── Step 4: being made, then on its way ── */}
       {tab === 'making' && (
         <section aria-label="In production and shipping">
-          <RunStages runs={runs} show={['production', 'shipped']} mode="team" imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} factoryNames={factoryNames}
+          <RunStages runs={runs} show={['production', 'shipped']} mode="team" imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} onAddFiles={canPlan !== false ? addRunFiles : undefined} onRemoveFile={canPlan !== false ? removeRunFile : undefined} factoryNames={factoryNames}
             onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} canPlan={canPlan !== false} />
           {receivedRuns.length > 0 && (
             <div className="mt-3">
