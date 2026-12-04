@@ -23,8 +23,10 @@ export interface BoardAccess { canPlan: boolean; canManage: boolean }
 export async function boardAccess(planners?: string[]): Promise<BoardAccess> {
   // Local / preview without sign-in configured: nothing to check against.
   if (!authConfigured()) return { canPlan: true, canManage: true };
-  const email = ((await getServerSession(authOptions))?.user?.email || '').toLowerCase().trim();
-  if (!email) return { canPlan: false, canManage: false };
+  const session = await getServerSession(authOptions);
+  const email = (session?.user?.email || '').toLowerCase().trim();
+  // A factory login sees the board but never plans or manages it.
+  if (!email || session?.user?.role === 'factory') return { canPlan: false, canManage: false };
   if (isOwner(email)) return { canPlan: true, canManage: true };
   return { canPlan: (planners ?? await boardPlanners()).includes(email), canManage: false };
 }

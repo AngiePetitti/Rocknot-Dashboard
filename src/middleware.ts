@@ -96,7 +96,7 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(home);
     }
     // Factory logins see only the Production Board.
-    if (token.role === 'factory' && !factoryCanOpen(pathname)) {
+    if (token.role === 'factory' && !factoryCanOpen(pathname, req.method)) {
       if (pathname.startsWith('/api/')) {
         return new NextResponse(JSON.stringify({ error: 'Forbidden' }), { status: 403, headers: { 'content-type': 'application/json' } });
       }
