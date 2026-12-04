@@ -134,6 +134,8 @@ export default function ProductionContent({ factory = false }: { factory?: boole
   const [custom, setCustom] = useState<CustomItem[]>([]);
   const [customForm, setCustomForm] = useState<CustomDraft | null>(null);
   const [customBusy, setCustomBusy] = useState('');
+  // Says where an order went after it is placed, with a button to go there.
+  const [placed, setPlaced] = useState<{ name: string; tab: 'factory' | 'making' } | null>(null);
   // '' = the old sheets' orders have not been brought in yet (owner-only banner).
   const [legacyImported, setLegacyImported] = useState<string | null>(null);
   // The old sheets' in-production orders are moved into In production on their
@@ -418,6 +420,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
       if (!res.ok) { setError(d?.error || 'Could not save the order. Try again.'); return; }
       if (Array.isArray(d?.reorders)) setReorders(prev => [...prev, ...d.reorders]);
       setPicks(prev => { const next = { ...prev }; for (const r of g.rows) delete next[r.key]; return next; });
+      setPlaced({ name: g.product, tab: (stageByGroup[g.key] || 'ordered') === 'ordered' ? 'factory' : 'making' });
       loadReorders();
     } catch { setError('Could not save the order. Check your connection and try again.'); }
     finally { setSavingGroup(null); }
@@ -532,6 +535,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
       if (Array.isArray(d?.reorders)) setReorders(prev => [...prev, ...d.reorders]);
       if (c.files?.length) await postCustom({ attachKey: clean(product), files: c.files });
       await postCustom({ removeCustom: c.id });
+      setPlaced({ name: c.name, tab: 'factory' });
       loadReorders();
     } catch { setError('Could not place the order. Check your connection and try again.'); }
     finally { setCustomBusy(''); }
@@ -660,6 +664,13 @@ export default function ProductionContent({ factory = false }: { factory?: boole
         </button>
       </div>
 
+      {placed && (
+        <div role="status" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 bg-emerald-50 border border-emerald-300 rounded-xl px-4 py-2.5 mb-4 text-sm text-emerald-900 shadow-sm">
+          <span className="flex-1 min-w-[12rem]">✓ <b>{placed.name}</b> {placed.tab === 'factory' ? t('was sent to the Factory queue.', '已发送到工厂待开工。') : t('was logged under In production & shipping.', '已记录在生产与发货中。')}</span>
+          <button type="button" onClick={() => { setTab(placed.tab); setPlaced(null); window.scrollTo({ top: 0 }); }} className="font-semibold px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white">{t('See it', '查看')}</button>
+          <button type="button" onClick={() => setPlaced(null)} className="font-bold px-1" aria-label="Dismiss">✕</button>
+        </div>
+      )}
       {error && (
         <div role="alert" className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5 mb-4 text-sm text-red-700">
           <span className="flex-1">{error}</span>
