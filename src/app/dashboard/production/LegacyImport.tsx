@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { LEGACY_ORDERS, LEGACY_NO_QTY, matchLegacy, type LegacyStage, type InvLike } from '@/src/lib/legacyOrders';
 
 // One-time, owner-only: bring the orders already placed with the factory (from
@@ -18,6 +18,10 @@ export default function LegacyImport({ inv, onDone, skipProduction }: { inv: Inv
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<'all' | 'check'>('all');
+  // Lines removed from the list as duplicates. Remembered on this device until the orders are brought in.
+  const [gone, setGone] = useState<number[]>([]);
+  useEffect(() => { try { const v = JSON.parse(window.localStorage.getItem('pb_legacy_removed') || '[]'); if (Array.isArray(v)) setGone(v.filter(n => Number.isInteger(n))); } catch { /* none saved */ } }, []);
+  const saveGone = (next: number[]) => { setGone(next); try { window.localStorage.setItem('pb_legacy_removed', JSON.stringify(next)); } catch { /* private mode */ } };
 
   // Every Shopify product + variant, as "Product | Variant", for matching by hand.
   const invNames = useMemo(() => Array.from(new Set(inv.map(i => `${i.product}${i.variant ? ` | ${i.variant}` : ''}`))).sort(), [inv]);
@@ -37,11 +41,13 @@ export default function LegacyImport({ inv, onDone, skipProduction }: { inv: Inv
     const [prod, variant] = known ? target.split(' | ') : [l.isNew ? `[New 新品] ${l.family}` : l.family, l.option];
     const needsCheck = on && (qty <= 0 || (!l.isNew && !known) || !!l.note);
     return { i, l, sheetName, target, known, qty, on, stage: e.stage ?? l.stage, product: prod, variant: variant || '', needsCheck };
-  }).filter(r => !(skipProduction && r.l.stage !== 'ordered' && r.l.qty > 0)); // already moved into In production; box orders stay here until the box size is known
+  }).filter(r => !gone.includes(r.i)).filter(r => !(skipProduction && r.l.stage !== 'ordered' && r.l.qty > 0)); // already moved into In production; box orders stay here until the box size is known
   const chosen = rows.filter(r => r.on && r.qty > 0);
   const units = chosen.reduce((s, r) => s + r.qty, 0);
   const unmatched = rows.filter(r => r.on && !r.l.isNew && !r.known).length;
   const noQty = rows.filter(r => r.on && r.qty <= 0).length;
+  // Tick or untick every line currently shown (all lines, or only the ones to check).
+  const setAll = (on: boolean) => setEdits(prev => { const next = { ...prev }; for (const r of shown) next[r.i] = { ...next[r.i], on }; return next; });
   const set = (i: number, e: Edit) => setEdits(prev => ({ ...prev, [i]: { ...prev[i], ...e } }));
 
   async function send(body: object) {
@@ -87,20 +93,27 @@ export default function LegacyImport({ inv, onDone, skipProduction }: { inv: Inv
         <span className="text-gray-600"><b>{chosen.length}</b> lines · <b>{units.toLocaleString()}</b> units to bring in</span>
         {unmatched > 0 && <span className="text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-2.5 py-0.5">{unmatched} not matched to Shopify</span>}
         {noQty > 0 && <span className="text-red-700 bg-red-50 border border-red-200 rounded-full px-2.5 py-0.5">{noQty} with no quantity (will be skipped)</span>}
-        <label className="ml-auto flex items-center gap-1.5 text-gray-600"><input type="checkbox" checked={filter === 'check'} onChange={e => setFilter(e.target.checked ? 'check' : 'all')} /> Show only lines to check</label>
+        <span className="ml-auto flex items-center gap-3">
+          <button type="button" onClick={() => setAll(true)} className="font-semibold text-violet-700 hover:text-violet-900 underline">Select all</button>
+          <button type="button" onClick={() => setAll(false)} className="font-semibold text-violet-700 hover:text-violet-900 underline">Deselect all</button>
+          {gone.length > 0 && <span className="text-gray-600">{gone.length} removed · <button type="button" onClick={() => saveGone([])} className="font-semibold text-violet-700 hover:text-violet-900 underline">Put back</button></span>}
+        </span>
+        <label className="flex items-center gap-1.5 text-gray-600"><input type="checkbox" checked={filter === 'check'} onChange={e => setFilter(e.target.checked ? 'check' : 'all')} /> Show only lines to check</label>
       </div>
 
       <datalist id="legacy-inv">{invNames.map(n => <option key={n} value={n} />)}</datalist>
       <div className="mt-3 overflow-x-auto border border-gray-200 rounded-xl max-h-[60vh] overflow-y-auto">
         <table className="w-full text-sm min-w-[860px]">
           <thead className="bg-gray-50 text-left text-xs text-gray-600 sticky top-0">
-            <tr><th className="px-2 py-2 w-8"><span className="sr-only">Include</span></th><th className="px-2 py-2">On the sheet</th><th className="px-2 py-2">Shopify product it counts against</th><th className="px-2 py-2 w-24">Units</th><th className="px-2 py-2 w-36">Goes to</th><th className="px-2 py-2">Note</th></tr>
+            <tr><th className="px-2 py-2 w-8"><input type="checkbox" aria-label="Select or deselect all lines shown" checked={shown.length > 0 && shown.every(r => r.on)}
+              ref={el => { if (el) el.indeterminate = shown.some(r => r.on) && !shown.every(r => r.on); }} onChange={e => setAll(e.target.checked)} /></th><th className="px-2 py-2">On the sheet</th><th className="px-2 py-2">Shopify product it counts against</th><th className="px-2 py-2 w-24">Units</th><th className="px-2 py-2 w-36">Goes to</th><th className="px-2 py-2">Note</th></tr>
           </thead>
           <tbody>
             {shown.map(r => (
               <tr key={r.i} className={`border-t border-gray-100 align-top ${r.on ? '' : 'opacity-40'}`}>
                 <td className="px-2 py-1.5"><input type="checkbox" checked={r.on} onChange={e => set(r.i, { on: e.target.checked })} aria-label={`Include ${r.sheetName}`} /></td>
-                <td className="px-2 py-1.5"><span className="font-semibold text-gray-900">{r.sheetName}</span><span className="block text-xs text-gray-500">{SRC[r.l.src]}{r.l.boxes ? ` · ${r.l.boxes} box` : ''}</span></td>
+                <td className="px-2 py-1.5"><span className="font-semibold text-gray-900">{r.sheetName}</span><span className="block text-xs text-gray-500">{SRC[r.l.src]}{r.l.boxes ? ` · ${r.l.boxes} box` : ''}</span>
+                  <button type="button" onClick={() => saveGone([...gone, r.i])} aria-label={`Remove ${r.sheetName} as a duplicate`} className="mt-0.5 text-xs font-semibold text-red-600 hover:text-red-800 underline">Remove (duplicate)</button></td>
                 <td className="px-2 py-1.5">
                   {r.l.isNew ? <span className="text-xs text-violet-700 bg-violet-50 rounded-full px-2 py-0.5">New style, not in Shopify</span> : (
                     <>
