@@ -139,7 +139,7 @@ export default function AdminUsers({ currentEmail }: { currentEmail: string }) {
             </div>
           </div>
         )}
-        <p className="text-[11px] text-gray-400 mt-3">Changes take effect the next time that person signs in (sessions last up to 8 hours). Any admin can add people, change roles and remove people. The agency owner accounts are permanent and can&apos;t be changed or removed by anyone.</p>
+        <p className="text-[11px] text-gray-400 mt-3">People stay signed in for 30 days on each device. A role change or removal takes effect within about 15 minutes. Any admin can add people, change roles and remove people. The agency owner accounts are permanent and can&apos;t be changed or removed by anyone.</p>
       </Card>
     </div>
   );
