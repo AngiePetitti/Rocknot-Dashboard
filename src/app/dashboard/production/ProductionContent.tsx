@@ -666,7 +666,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
       )}
 
       {canManage && legacyImported === '' && status === 'ok' && (
-        <LegacyImport inv={inv} skipProduction={!!legacyParts?.production && !!legacyParts?.prepared} onDone={() => { setLegacyImported(todayPst()); loadReorders(); }} />
+        <LegacyImport inv={inv} skipProduction={!!legacyParts?.production && !!legacyParts?.prepared} onDone={() => { setLegacyImported(todayPst()); loadReorders(); fetch('/api/production', { cache: 'no-store' }).then(r => r.json()).then(d => { if (Array.isArray(d?.custom)) setCustom(d.custom); }).catch(() => {}); }} />
       )}
       {legacyProdNote && (
         <p role="status" className="mb-4 bg-green-50 border border-green-200 rounded-xl px-4 py-2.5 text-sm text-green-900 flex items-start gap-2">

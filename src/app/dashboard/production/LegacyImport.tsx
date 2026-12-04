@@ -7,9 +7,10 @@ import { LEGACY_ORDERS, LEGACY_NO_QTY, matchLegacy, type LegacyStage, type InvLi
 // the two old Google Sheets) into the board. Nothing is written until the
 // owner has checked the list and pressed the button.
 const SRC = { R: 'Reorder Plan', N: 'New Arrivals', O: 'ORLY ORDER tab', B: 'BFCM restock' } as const;
-const STAGE_LABEL: Record<LegacyStage, string> = { ordered: 'Factory queue', production: 'In production', shipped: 'Shipped' };
+type RowStage = LegacyStage | 'need';
+const STAGE_LABEL: Record<RowStage, string> = { need: 'Needs ordering', ordered: 'Factory queue', production: 'In production', shipped: 'Shipped' };
 
-interface Edit { on?: boolean; qty?: string; stage?: LegacyStage; target?: string }
+interface Edit { on?: boolean; qty?: string; stage?: RowStage; target?: string }
 
 export default function LegacyImport({ inv, onDone, skipProduction }: { inv: InvLike[]; onDone: () => void; skipProduction?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -40,7 +41,7 @@ export default function LegacyImport({ inv, onDone, skipProduction }: { inv: Inv
     // What gets written: the Shopify name when matched, otherwise the sheet's own name.
     const [prod, variant] = known ? target.split(' | ') : [l.isNew ? `[New 新品] ${l.family}` : l.family, l.option];
     const needsCheck = on && (qty <= 0 || (!l.isNew && !known) || !!l.note);
-    return { i, l, sheetName, target, known, qty, on, stage: e.stage ?? l.stage, product: prod, variant: variant || '', needsCheck };
+    return { i, l, sheetName, target, known, qty, on, stage: (e.stage ?? l.stage) as RowStage, product: prod, variant: variant || '', needsCheck };
   }).filter(r => !gone.includes(r.i)).filter(r => !(skipProduction && r.l.stage !== 'ordered' && r.l.qty > 0)); // already moved into In production; box orders stay here until the box size is known
   const chosen = rows.filter(r => r.on && r.qty > 0);
   const units = chosen.reduce((s, r) => s + r.qty, 0);
@@ -61,8 +62,13 @@ export default function LegacyImport({ inv, onDone, skipProduction }: { inv: Inv
     finally { setBusy(false); }
   }
   const run = () => {
-    if (!window.confirm(`Add ${chosen.length} order lines (${units.toLocaleString()} units) to the board? This can only be done once.`)) return;
-    send({ importLegacy: chosen.map(r => ({ product: r.product, variant: r.variant, qty: r.qty, stage: r.stage })) });
+    // "Needs ordering" lines are not orders yet. New styles go to Step 1 as new arrivals;
+    // products already in Shopify are left out, since Step 1 suggests them from sales.
+    const placed = chosen.filter(r => r.stage !== 'need');
+    const needNew = chosen.filter(r => r.stage === 'need' && !r.known);
+    const skipped = chosen.filter(r => r.stage === 'need' && r.known).length;
+    if (!window.confirm(`Add ${placed.length} order lines (${placed.reduce((n, r) => n + r.qty, 0).toLocaleString()} units) to the board?${needNew.length ? ` ${needNew.length} lines go to Needs ordering as new arrivals.` : ''}${skipped ? ` ${skipped} lines marked Needs ordering are already in Shopify, so they are left for Step 1 to suggest.` : ''} This can only be done once.`)) return;
+    send({ importLegacy: placed.map(r => ({ product: r.product, variant: r.variant, qty: r.qty, stage: r.stage })), needLegacy: needNew.map(r => ({ product: r.product, variant: r.variant, qty: r.qty })) });
   };
 
   if (!open) {
@@ -126,8 +132,8 @@ export default function LegacyImport({ inv, onDone, skipProduction }: { inv: Inv
                 <td className="px-2 py-1.5"><input type="number" min={0} value={edits[r.i]?.qty ?? (r.qty || '')} onChange={e => set(r.i, { qty: e.target.value })} aria-label={`Units for ${r.sheetName}`}
                   className={`w-20 border rounded-lg px-2 py-1 text-sm ${r.qty > 0 ? 'border-gray-200' : 'border-red-300 bg-red-50'}`} /></td>
                 <td className="px-2 py-1.5">
-                  <select value={r.stage} onChange={e => set(r.i, { stage: e.target.value as LegacyStage })} aria-label={`Step for ${r.sheetName}`} className="border border-gray-200 rounded-lg px-1.5 py-1 text-sm bg-white">
-                    {(Object.keys(STAGE_LABEL) as LegacyStage[]).map(k => <option key={k} value={k}>{STAGE_LABEL[k]}</option>)}
+                  <select value={r.stage} onChange={e => set(r.i, { stage: e.target.value as RowStage })} aria-label={`Step for ${r.sheetName}`} className="border border-gray-200 rounded-lg px-1.5 py-1 text-sm bg-white">
+                    {(Object.keys(STAGE_LABEL) as RowStage[]).map(k => <option key={k} value={k}>{STAGE_LABEL[k]}</option>)}
                   </select>
                 </td>
                 <td className="px-2 py-1.5 text-xs text-gray-600">{r.l.note || ''}</td>
