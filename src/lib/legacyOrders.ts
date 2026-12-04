@@ -110,15 +110,7 @@ export const LEGACY_ORDERS: LegacyLine[] = [
     ['Antique Gold', 100], ['Emerald', 100], ['Yellow', 50], ['Midnight', 80], ['Denim Diamond', 50], ['Orange', 50], ['Teal', 50], ['Champagne Bubbles', 100],
   ])),
 
-  // ── BFCM restock sheet (only what is not already on the Reorder Plan) ──
-  ...block('B', '6in Extender Chain', o, [['Gunmetal', 500]]),
-  ...block('B', 'SWING Strap', o, [['Crystal', '2b'], ['Pink Sugar', '1b']]),
-  ...block('B', 'LACE Strap', o, [['Jet 46"', '2b'], ['Champagne Bubbles 30"', '2b'], ['Amber 46"', '1b']]),
-  ...block('B', 'PETITE CROWN Strap', o, [['Amethyst 46"', '1b'], ['Amethyst 50"', '2b'], ['Champagne Bubbles 46"', '2b'], ['Ruby Red 30"', '2b']]),
-  ...block('B', 'CHAIN Strap', o, [['Gunmetal 46"', '2b'], ['Champagne Bubbles 30"', '2b'], ['Crystal 46"', '2b']]),
-  ...block('B', 'SPIRAL Strap', o, [['Gunmetal 56"', '1b'], ['Champagne Bubbles 30"', '2b'], ['Champagne Bubbles 50"', '2b'], ['Emerald 46"', '1b']]),
-  ...block('B', 'BOW Strap', o, [['Crystal 46"', '1b']]),
-  ...block('B', 'ETERNITY Strap', o, [['Midnight', '2b']]),
+  // The BFCM restock sheet is left out on purpose: those orders were never placed.
 
   // ── ORLY ORDER tab: new 2027 styles the factory already has ──
   ...block('O', 'EDGE Strap', o, sizes('Crystal / Black Leather', [['20"', 200], ['36"', 250], ['46"', 250], ['50"', 150]]), true),
