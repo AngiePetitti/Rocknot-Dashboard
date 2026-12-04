@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  let body: { id?: string; ids?: string[]; action?: string; qty?: number; eta?: string; stage?: string; estCompletion?: string; shipping?: string; shipMethod?: string; shipCost?: string | number; qtys?: Record<string, number>; shipQtys?: Record<string, number> };
+  let body: { id?: string; ids?: string[]; action?: string; qty?: number; eta?: string; stage?: string; estCompletion?: string; shipping?: string; shipMethod?: string; shipCost?: string | number; qtys?: Record<string, number>; shipQtys?: Record<string, number>; doneIds?: string[] };
   try {
     body = await req.json();
   } catch {
@@ -107,6 +107,19 @@ export async function PATCH(req: NextRequest) {
     if (typeof body.shipMethod === 'string') patch.shipMethod = ['fast_air', 'slow_air', 'boat'].includes(body.shipMethod) ? body.shipMethod : '';
     if (typeof body.shipCost === 'string' || typeof body.shipCost === 'number') { const c = Number(String(body.shipCost).replace(/[^0-9.]/g, '')); patch.shipCost = c > 0 ? String(Math.round(c * 100) / 100) : ''; }
     if (body.qtys && typeof body.qtys === 'object') patch.qtys = body.qtys;
+    // Sizes on this order that were already made on another order (an overlap):
+    // they are closed here so nothing is made twice; the rest of the order stays.
+    const doneIds = (Array.isArray(body.doneIds) ? body.doneIds : []).filter(i => typeof i === 'string' && ids.includes(i));
+    if (doneIds.length > 0) {
+      try {
+        await updateReorders(doneIds, { status: 'received', receivedDate: today, shipping: 'Already made on another order' });
+        const rest = ids.filter(i => !doneIds.includes(i));
+        if (rest.length === 0 || (body.stage === undefined && Object.keys(patch).length === 0)) return NextResponse.json({ ok: true });
+        ids.splice(0, ids.length, ...rest);
+      } catch (err) {
+        return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
+      }
+    }
     try {
       // Approving, and sending back to approval, is for the planners only.
       const touched = body.stage === 'ordered' || body.stage === 'pending' || body.qtys

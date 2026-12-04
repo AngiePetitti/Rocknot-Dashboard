@@ -55,7 +55,7 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
 
 export async function PATCH(req: NextRequest, { params }: { params: { token: string } }) {
   if (!(await allowed(params.token))) return NextResponse.json({ error: 'This link is not valid.' }, { status: 404 });
-  let body: { ids?: string[]; stage?: string; estCompletion?: string; shipping?: string; shipMethod?: string; shipCost?: string | number; eta?: string; qtys?: Record<string, number>; shipQtys?: Record<string, number> };
+  let body: { ids?: string[]; stage?: string; estCompletion?: string; shipping?: string; shipMethod?: string; shipCost?: string | number; eta?: string; qtys?: Record<string, number>; doneIds?: string[]; shipQtys?: Record<string, number> };
   try {
     body = await req.json();
   } catch {
@@ -83,13 +83,21 @@ export async function PATCH(req: NextRequest, { params }: { params: { token: str
   if (typeof body.shipCost === 'string' || typeof body.shipCost === 'number') { const c = Number(String(body.shipCost).replace(/[^0-9.]/g, '')); patch.shipCost = c > 0 ? String(Math.round(c * 100) / 100) : ''; }
   // The factory may correct quantities (e.g. to full boxes); what was first ordered is kept beside it.
   if (body.qtys && typeof body.qtys === 'object') patch.qtys = Object.fromEntries(Object.entries(body.qtys).filter(([, v]) => Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) < 1e6).map(([k, v]) => [k, Math.round(Number(v))]));
-  if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Nothing to update' }, { status: 400 });
+  const doneIds = (Array.isArray(body.doneIds) ? body.doneIds : []).filter(i => typeof i === 'string' && ids.includes(i));
+  if (Object.keys(patch).length === 0 && doneIds.length === 0) return NextResponse.json({ error: 'Nothing to update' }, { status: 400 });
 
   try {
     // Only lines the factory can see (approved and still open) may be touched.
     const visible = new Set((await getReorders()).filter(r => r.status === 'open' && r.stage !== 'pending').map(r => r.id));
-    const okIds = ids.filter(i => visible.has(i));
+    let okIds = ids.filter(i => visible.has(i));
     if (okIds.length === 0) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+    // Sizes already made on another order: closed here so nothing is made twice.
+    const done = doneIds.filter(i => visible.has(i));
+    if (done.length > 0) {
+      await updateReorders(done, { status: 'received', receivedDate: today, shipping: 'Already made on another order' });
+      okIds = okIds.filter(i => !done.includes(i));
+      if (okIds.length === 0 || Object.keys(patch).length === 0) return NextResponse.json({ ok: true });
+    }
     if (patch.stage === 'shipped' && body.shipQtys && typeof body.shipQtys === 'object') await shipReorders(okIds, body.shipQtys, patch);
     else await updateReorders(okIds, patch);
     return NextResponse.json({ ok: true });

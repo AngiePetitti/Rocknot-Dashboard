@@ -418,7 +418,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
   async function updateRun(ids: string[], patch: RunPatch & { qtys?: Record<string, number> }) {
     const today = todayPst();
     const before = reorders;
-    const { stage, qtys, shipQtys, ...fields } = patch;
+    const { stage, qtys, shipQtys, doneIds, ...fields } = patch;
     // A part shipment splits lines on the server, so the list is reloaded instead of guessed.
     if (!shipQtys) setReorders(prev => prev.map(r => {
       if (!ids.includes(r.id)) return r;
@@ -434,7 +434,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
         body: JSON.stringify({ action: 'stage', ids, ...patch }),
       });
       if (!res.ok) throw new Error();
-      if (shipQtys || qtys) loadReorders();
+      if (shipQtys || qtys || doneIds) loadReorders();
     } catch { setReorders(before); setError('That change did not save. Try again.'); }
   }
 
@@ -790,7 +790,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                     <div key={run.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-white border border-gray-100 rounded-lg px-3 py-2 text-xs text-gray-600">
                       <span className="font-semibold text-gray-800 flex-1 min-w-0 break-words">{run.product}</span>
                       <span>{run.lines.map(l => `${l.variant ? l.variant + ' ' : ''}×${l.qty}`).join(' · ')}</span>
-                      <span>{t('Received', '已收货')} {dt(run.lines[0].receivedDate)}</span>
+                      <span>{run.lines[0].shipping === 'Already made on another order' ? t('Taken off: already made on another order', '已移除：已在其他订单中生产') : t('Received', '已收货')} {dt(run.lines[0].receivedDate)}</span>
                       <button type="button" onClick={() => updateRun(run.lines.map(l => l.id), { stage: 'shipped' })} className="font-semibold text-gray-500 hover:text-gray-800 underline">{t('Undo', '撤销')}</button>
                     </div>
                   ))}
