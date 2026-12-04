@@ -137,6 +137,7 @@ export default function ProductionContent() {
   // Reference photos / videos: per placed order (by product key), and whether file storage is switched on.
   const [attachments, setAttachments] = useState<Record<string, RefFile[]>>({});
   const [uploadsOn, setUploadsOn] = useState(false);
+  const [queueOrder, setQueueOrder] = useState<string[]>([]);
   const [uploading, setUploading] = useState('');
   const [linkDraft, setLinkDraft] = useState('');
   useEffect(() => { fetch('/api/production/upload').then(r => r.json()).then(d => setUploadsOn(Boolean(d?.enabled))).catch(() => {}); }, []);
@@ -175,6 +176,12 @@ export default function ProductionContent() {
     }
     if (added.length && !(await postCustom({ attachKey: key, files: [...(attachments[key] || []), ...added].slice(0, 12) }))) return 'The upload did not save. Try again.';
     return problem;
+  }
+  // Factory queue priority: shown at once, then saved; put back if the save fails.
+  async function reorderQueue(ids: string[]) {
+    const before = queueOrder;
+    setQueueOrder(ids);
+    if (!(await postCustom({ queueOrder: ids }))) setQueueOrder(before);
   }
   function removeRunFile(product: string, index: number) {
     const key = clean(product);
@@ -242,7 +249,7 @@ export default function ProductionContent() {
   useEffect(() => {
     loadReorders();
     fetch('/api/production', { cache: 'no-store' }).then(r => r.json())
-      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom); if (d?.configured) { setLegacyImported(typeof d.legacyImported === 'string' ? d.legacyImported : ''); setLegacyParts({ production: !!d.legacyProdImported, prepared: !!d.legacyPreparedImported }); } if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
+      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.queueOrder)) setQueueOrder(d.queueOrder); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom); if (d?.configured) { setLegacyImported(typeof d.legacyImported === 'string' ? d.legacyImported : ''); setLegacyParts({ production: !!d.legacyProdImported, prepared: !!d.legacyPreparedImported }); } if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
         const plan = d?.canPlan !== false; setCanPlan(plan); setCanManage(Boolean(d?.canManage)); setPlanners(Array.isArray(d?.planners) ? d.planners : []); })
       .catch(() => {});
     fetch('/api/discontinued', { cache: 'no-store' }).then(r => r.json())
@@ -485,6 +492,7 @@ export default function ProductionContent() {
       if (!res.ok) { setError(d?.error || 'That did not save. Try again.'); return false; }
       if (Array.isArray(d?.custom)) setCustom(d.custom);
       if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
+      if (Array.isArray(d?.queueOrder)) setQueueOrder(d.queueOrder);
       return true;
     } catch { setError('That did not save. Check your connection and try again.'); return false; }
   }
@@ -761,7 +769,7 @@ export default function ProductionContent() {
               </div>
             ) : <p className="text-xs text-gray-500">{t('The link is not available yet. Reload the page.', '链接暂不可用，请刷新页面。')}</p>}
           </div>
-          <RunStages runs={runs} show={['ordered']} mode="team" imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} onAddFiles={canPlan !== false ? addRunFiles : undefined} onRemoveFile={canPlan !== false ? removeRunFile : undefined} factoryNames={factoryNames}
+          <RunStages runs={runs} show={['ordered']} mode="team" imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} order={queueOrder} onReorder={canPlan !== false ? reorderQueue : undefined} onAddFiles={canPlan !== false ? addRunFiles : undefined} onRemoveFile={canPlan !== false ? removeRunFile : undefined} factoryNames={factoryNames}
             onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} canPlan={canPlan !== false} />
         </section>
       )}

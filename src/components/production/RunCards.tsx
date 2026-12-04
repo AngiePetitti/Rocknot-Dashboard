@@ -245,6 +245,10 @@ interface StagesProps {
   /** Upload photos or videos to a product's order card. Returns an error message, or '' when saved. */
   onAddFiles?: (product: string, files: File[], progress: (note: string) => void) => Promise<string>;
   onRemoveFile?: (product: string, index: number) => void;
+  /** Factory queue priority, most urgent first (run ids). Runs not listed come after, oldest first. */
+  order?: string[];
+  /** Given: the queue can be re-ordered by dragging or with the arrows. */
+  onReorder?: (ids: string[]) => void;
   factoryNames: Record<string, string>;
   onUpdate: (ids: string[], patch: RunPatch) => void | Promise<void>;
   onRemove?: (ids: string[], name: string) => void;
@@ -258,11 +262,13 @@ interface StagesProps {
   canPlan?: boolean;
 }
 
-export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, onRemoveFile, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote, bilingual, canPlan = true }: StagesProps) {
+export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, onRemoveFile, order, onReorder, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote, bilingual, canPlan = true }: StagesProps) {
   // Which card has its "start" / "ship" form open, and the form's values.
   const [form, setForm] = useState<{ id: string; kind: 'start' | 'ship' } | null>(null);
   const [date, setDate] = useState('');
   const [note, setNote] = useState('');
+  const [drag, setDrag] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
   const [upNote, setUpNote] = useState<{ id: string; text: string; bad?: boolean } | null>(null);
   const [method, setMethod] = useState('');
   const [cost, setCost] = useState('');
@@ -297,6 +303,15 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
         const col = runs.filter(r => r.stage === stage).sort((a, b) =>
           ((stage === 'shipped' ? a.eta : stage === 'production' ? a.estCompletion : a.orderedDate) || '9999')
             .localeCompare((stage === 'shipped' ? b.eta : stage === 'production' ? b.estCompletion : b.orderedDate) || '9999'));
+        // The factory queue runs in the priority order the planners set.
+        const ranked = stage === 'ordered' && order !== undefined;
+        if (ranked) { const at = (r: Run) => { const i = order!.indexOf(r.id); return i < 0 ? 1e9 : i; }; col.sort((a, b) => at(a) - at(b)); }
+        const canSort = ranked && !!onReorder && col.length > 1;
+        const move = (id: string, to: number) => {
+          const list = col.map(r => r.id); const from = list.indexOf(id);
+          if (from < 0 || to < 0 || to >= list.length || to === from) return;
+          list.splice(to, 0, list.splice(from, 1)[0]); onReorder?.(list);
+        };
         return (
           <div key={stage} className={`rounded-2xl border ${meta.tone} p-3`}>
             <div className="flex items-center gap-2 mb-0.5">
@@ -313,7 +328,7 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
             {col.length === 0 && <p className="text-sm text-gray-500 py-4 text-center">{meta.empty}{zh && <span lang="zh-CN" className="block">{meta.zh.empty}</span>}</p>}
             {/* As many columns as fit, each card right under the one above it: no holes beside a tall card. */}
             <div className="gap-2.5 -mb-2.5" style={{ columnWidth: 300 }}>
-              {col.map(run => {
+              {col.map((run, pos) => {
                 const ids = run.lines.map(l => l.id);
                 const fname = factoryNames[clean(run.product)];
                 const img = imageFor(run.product);
@@ -321,7 +336,26 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
                 const done = dueBadge(run.estCompletion, 'Done by', 'No completion date', zh ? { word: '完成日期 ', none: '未填完成日期' } : undefined);
                 const arrive = dueBadge(run.eta, 'Arrives', 'No arrival date', zh ? { word: '预计到货 ', none: '未填到货日期' } : undefined);
                 return (
-                  <div key={run.id} className="bg-white rounded-xl border border-gray-200 p-3 shadow-sm mb-2.5 break-inside-avoid">
+                  <div key={run.id} className={`bg-white rounded-xl border p-3 shadow-sm mb-2.5 break-inside-avoid ${over === run.id && drag && drag !== run.id ? 'border-violet-500 ring-2 ring-violet-300' : 'border-gray-200'} ${drag === run.id ? 'opacity-50' : ''}`}
+                    draggable={canSort} onDragStart={canSort ? e => { setDrag(run.id); e.dataTransfer.effectAllowed = 'move'; } : undefined}
+                    onDragOver={canSort && drag ? e => { e.preventDefault(); setOver(run.id); } : undefined}
+                    onDrop={canSort && drag ? e => { e.preventDefault(); move(drag, pos); setDrag(null); setOver(null); } : undefined}
+                    onDragEnd={canSort ? () => { setDrag(null); setOver(null); } : undefined}>
+                    {ranked && (
+                      <div className="flex items-center gap-1.5 mb-2">
+                        <span className={`text-xs font-bold rounded-full px-2 py-0.5 ${pos === 0 ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-700'}`}>{t(`Priority ${pos + 1}`, `优先级 ${pos + 1}`)}</span>
+                        {canSort && (
+                          <>
+                            <span className="text-xs text-gray-400 hidden sm:inline cursor-grab select-none" aria-hidden="true">⠿ {t('drag to reorder', '拖动排序')}</span>
+                            <span className="ml-auto flex gap-1">
+                              <button type="button" disabled={pos === 0} onClick={() => move(run.id, 0)} aria-label={`Move ${run.product} to the top`} title="Move to top" className="w-8 h-8 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-30">⤒</button>
+                              <button type="button" disabled={pos === 0} onClick={() => move(run.id, pos - 1)} aria-label={`Move ${run.product} up`} title="Move up" className="w-8 h-8 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-30">↑</button>
+                              <button type="button" disabled={pos === col.length - 1} onClick={() => move(run.id, pos + 1)} aria-label={`Move ${run.product} down`} title="Move down" className="w-8 h-8 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-30">↓</button>
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    )}
                     <div className="flex gap-3">
                       <Photo url={img} name={run.product} size={72} onOpen={() => onZoom({ url: img, name: run.product })} />
                       <div className="min-w-0 flex-1">

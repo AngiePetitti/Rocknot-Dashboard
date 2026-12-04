@@ -59,7 +59,7 @@ function readCustom(v: unknown): CustomItem[] {
 }
 
 interface Season { until: string; note: string }
-interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[]; attachments: Record<string, RefFile[]>; legacyImported: string; legacyProdImported: string; legacyPreparedImported: string }
+interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[]; attachments: Record<string, RefFile[]>; /** Factory queue order, most urgent first (run ids). */ queueOrder: string[]; legacyImported: string; legacyProdImported: string; legacyPreparedImported: string }
 
 function readSeasonal(v: unknown): Record<string, Season> {
   const out: Record<string, Season> = {};
@@ -72,7 +72,7 @@ function readSeasonal(v: unknown): Record<string, Season> {
 
 async function load(): Promise<BoardMeta> {
   const raw = await loadDoc(DOC);
-  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, legacyImported: '', legacyProdImported: '', legacyPreparedImported: '' };
+  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, queueOrder: [], legacyImported: '', legacyProdImported: '', legacyPreparedImported: '' };
   try {
     const parsed = JSON.parse(raw) as Partial<BoardMeta>;
     return {
@@ -82,12 +82,13 @@ async function load(): Promise<BoardMeta> {
       planners: cleanEmails(parsed.planners),
       custom: readCustom(parsed.custom),
       attachments: readAttachments(parsed.attachments),
+      queueOrder: Array.isArray(parsed.queueOrder) ? parsed.queueOrder.filter(p => typeof p === 'string').slice(0, 500) : [],
       legacyImported: typeof parsed.legacyImported === 'string' ? parsed.legacyImported : '',
       legacyProdImported: typeof parsed.legacyProdImported === 'string' ? parsed.legacyProdImported : '',
       legacyPreparedImported: typeof parsed.legacyPreparedImported === 'string' ? parsed.legacyPreparedImported : '',
     };
   } catch {
-    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, legacyImported: '', legacyProdImported: '', legacyPreparedImported: '' };
+    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, queueOrder: [], legacyImported: '', legacyProdImported: '', legacyPreparedImported: '' };
   }
 }
 
@@ -107,7 +108,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Storage not configured' }, { status: 500 });
-  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; attachKey?: string; files?: unknown; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string };
+  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; queueOrder?: unknown; attachKey?: string; files?: unknown; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string };
   try {
     body = await req.json();
   } catch {
@@ -168,6 +169,8 @@ export async function POST(req: NextRequest) {
       // Reference files for an order that has been placed, by product key.
       const files = readFiles(body.files);
       if (files.length) meta.attachments[body.attachKey] = files; else delete meta.attachments[body.attachKey];
+    } else if (Array.isArray(body.queueOrder)) {
+      meta.queueOrder = body.queueOrder.filter((p): p is string => typeof p === 'string' && p.length < 300).slice(0, 500);
     } else if (typeof body.removeCustom === 'string' && body.removeCustom) {
       meta.custom = meta.custom.filter(c => c.id !== body.removeCustom);
     } else if (Array.isArray(body.planners)) {
