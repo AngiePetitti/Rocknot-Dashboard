@@ -108,7 +108,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Storage not configured' }, { status: 500 });
-  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; queueOrder?: unknown; attachKey?: string; files?: unknown; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string };
+  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; queueOrder?: unknown; attachKey?: string; files?: unknown; needLegacy?: { product?: string; variant?: string; qty?: number }[]; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string };
   try {
     body = await req.json();
   } catch {
@@ -156,10 +156,20 @@ export async function POST(req: NextRequest) {
           .map(l => ({ product: String(l.product || '').trim().slice(0, 200), variant: String(l.variant || '').trim().slice(0, 120), qty: Math.max(0, Math.round(Number(l.qty) || 0)),
             stage: (l.stage === 'production' || l.stage === 'shipped' ? l.stage : 'ordered') as 'ordered' | 'production' | 'shipped' }))
           .filter(l => l.product && l.qty > 0).slice(0, 600);
-        if (lines.length === 0) return NextResponse.json({ error: 'Nothing to bring in' }, { status: 400 });
+        // Lines not ordered yet go to Step 1 as new arrivals (one entry per style), not to the factory.
+        const need = new Map<string, { option: string; qty: number }[]>();
+        for (const l of Array.isArray(body.needLegacy) ? body.needLegacy.slice(0, 300) : []) {
+          const name = String(l?.product || '').replace(/^\[New[^\]]*\]\s*/, '').trim().slice(0, 120);
+          const qty = Math.max(0, Math.round(Number(l?.qty) || 0));
+          if (!name || qty <= 0) continue;
+          need.set(name, [...(need.get(name) || []), { option: String(l?.variant || '').trim().slice(0, 80), qty }]);
+        }
+        let n = 0;
+        need.forEach((opts, name) => { meta.custom.push(...readCustom([{ id: `c_old${Date.now().toString(36)}${n++}`, kind: 'new', name, note: 'From the old reorder sheet', lines: opts, addedBy: 'old sheet', addedAt: today }])); });
+        if (lines.length === 0 && need.size === 0) return NextResponse.json({ error: 'Nothing to bring in' }, { status: 400 });
         const session = authConfigured() ? await getServerSession(authOptions) : null;
         const by = session?.user?.email?.split('@')[0] || 'old sheet';
-        await addReorders(lines.map(l => ({ ...l, orderedDate: today, orderedBy: 'old sheet', approvedBy: by, po: `oldsheet_${l.stage}`, stageDate: today })));
+        if (lines.length > 0) await addReorders(lines.map(l => ({ ...l, orderedDate: today, orderedBy: 'old sheet', approvedBy: by, po: `oldsheet_${l.stage}`, stageDate: today })));
       }
       const partDone = Array.isArray(body.importLegacy) ? body.legacyPart : '';
       if (partDone === 'production') meta.legacyProdImported = today;
