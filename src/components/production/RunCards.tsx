@@ -13,16 +13,23 @@ export interface Line {
   id: string; product: string; variant: string; qty: number;
   orderedDate: string; orderedBy?: string; status: 'open' | 'received';
   receivedDate?: string; eta?: string; stage?: Stage; po?: string; stageDate?: string;
-  estCompletion?: string; shipping?: string; approvedBy?: string;
+  estCompletion?: string; shipping?: string; approvedBy?: string; shipMethod?: string; shipCost?: string;
 }
 
 export interface Run {
   id: string; product: string; lines: Line[]; stage: Stage; units: number;
   orderedDate: string; orderedBy?: string; approvedBy?: string;
-  eta?: string; estCompletion?: string; shipping?: string; stageDate?: string;
+  eta?: string; estCompletion?: string; shipping?: string; stageDate?: string; shipMethod?: string; shipCost?: string;
 }
 
-export interface RunPatch { stage?: Stage | 'received'; estCompletion?: string; shipping?: string; eta?: string; /** Units shipping now per line id, when only part of the order ships. */ shipQtys?: Record<string, number> }
+/** How a shipment travels, with the usual door-to-door days used to suggest an arrival date. */
+export const SHIP_METHODS = [
+  { key: 'fast_air', en: 'Fastest air', zh: '快速空运', days: 7 },
+  { key: 'slow_air', en: 'Slow air', zh: '普通空运', days: 14 },
+  { key: 'boat', en: 'By boat', zh: '海运', days: 40 },
+] as const;
+
+export interface RunPatch { stage?: Stage | 'received'; estCompletion?: string; shipping?: string; shipMethod?: string; shipCost?: string; eta?: string; /** Units shipping now per line id, when only part of the order ships. */ shipQtys?: Record<string, number> }
 
 // Hand-typed order names never byte-match Shopify's strings (curly quotes,
 // hyphens, "Default Title") — compare on letters and digits only.
@@ -72,12 +79,14 @@ export function toRuns(lines: Line[]): Run[] {
     const id = `${l.po || l.orderedDate}|${clean(l.product)}|${stage}`;
     let run = m.get(id);
     if (!run) {
-      run = { id, product: l.product, lines: [], stage, units: 0, orderedDate: l.orderedDate, orderedBy: l.orderedBy, approvedBy: l.approvedBy, eta: l.eta, estCompletion: l.estCompletion, shipping: l.shipping, stageDate: l.stageDate };
+      run = { id, product: l.product, lines: [], stage, units: 0, orderedDate: l.orderedDate, orderedBy: l.orderedBy, approvedBy: l.approvedBy, eta: l.eta, estCompletion: l.estCompletion, shipping: l.shipping, shipMethod: l.shipMethod, shipCost: l.shipCost, stageDate: l.stageDate };
       m.set(id, run);
     }
     run.lines.push(l); run.units += l.qty;
     if (!run.estCompletion && l.estCompletion) run.estCompletion = l.estCompletion;
     if (!run.shipping && l.shipping) run.shipping = l.shipping;
+    if (!run.shipMethod && l.shipMethod) run.shipMethod = l.shipMethod;
+    if (!run.shipCost && l.shipCost) run.shipCost = l.shipCost;
     if (!run.approvedBy && l.approvedBy) run.approvedBy = l.approvedBy;
     if (l.eta && (!run.eta || l.eta < run.eta)) run.eta = l.eta;
   }
@@ -251,6 +260,8 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, factoryNames, 
   const [form, setForm] = useState<{ id: string; kind: 'start' | 'ship' } | null>(null);
   const [date, setDate] = useState('');
   const [note, setNote] = useState('');
+  const [method, setMethod] = useState('');
+  const [cost, setCost] = useState('');
   const [copied, setCopied] = useState<string | null>(null);
   // Units going out in this shipment, per line id (ship form on an order in production).
   const [shipNow, setShipNow] = useState<Record<string, number>>({});
@@ -344,6 +355,8 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, factoryNames, 
                         <>
                           <span className={`font-semibold rounded-full px-2 py-0.5 ${arrive.cls}`}>{arrive.label}</span>
                           {run.stageDate && <span>{t('Shipped', '发货')} {dt(run.stageDate)}</span>}
+                          {run.shipMethod && SHIP_METHODS.some(m => m.key === run.shipMethod) && <span className="font-semibold rounded-full px-2 py-0.5 bg-white border border-sky-200 text-sky-900">{SHIP_METHODS.filter(m => m.key === run.shipMethod).map(m => t(m.en, m.zh))[0]}</span>}
+                          {run.shipCost && <span className="text-gray-700">{t('Shipping cost', '运费')}: <b>${Number(run.shipCost).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
                           {run.shipping && <span className="w-full text-gray-700 break-words">{t('Shipping', '物流')}: <b>{run.shipping}</b></span>}
                         </>
                       )}
@@ -374,7 +387,7 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, factoryNames, 
                           e.preventDefault();
                           const part = stage === 'production' && run.lines.some(l => (shipNow[l.id] ?? l.qty) < l.qty);
                           if (part && !run.lines.some(l => (shipNow[l.id] ?? l.qty) > 0)) return;
-                          onUpdate(ids, { stage: 'shipped', shipping: note, eta: date, ...(part ? { shipQtys: Object.fromEntries(run.lines.map(l => [l.id, shipNow[l.id] ?? l.qty])) } : {}) });
+                          onUpdate(ids, { stage: 'shipped', shipping: note, shipMethod: method, shipCost: cost, eta: date, ...(part ? { shipQtys: Object.fromEntries(run.lines.map(l => [l.id, shipNow[l.id] ?? l.qty])) } : {}) });
                           setForm(null);
                         }}
                         className="mt-2.5 p-2.5 rounded-lg bg-sky-50 border border-sky-200 flex flex-col gap-2">
@@ -398,6 +411,22 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, factoryNames, 
                             )}
                           </fieldset>
                         )}
+                        <fieldset>
+                          <legend className="text-xs font-semibold text-gray-700 mb-1">{t('How is it shipping?', '运输方式')}</legend>
+                          <div className="flex flex-wrap gap-1.5">
+                            {SHIP_METHODS.map(m => (
+                              <button key={m.key} type="button" aria-pressed={method === m.key}
+                                onClick={() => { setMethod(method === m.key ? '' : m.key); if (method !== m.key) setDate(plusDays(m.days)); }}
+                                className={`text-sm font-semibold px-3 py-2 rounded-lg border ${method === m.key ? 'bg-sky-700 border-sky-700 text-white' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
+                                {t(m.en, m.zh)} <span className={`font-normal text-xs ${method === m.key ? 'text-sky-100' : 'text-gray-500'}`}>{t(`about ${m.days} days`, `约${m.days}天`)}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </fieldset>
+                        <label className="text-xs font-semibold text-gray-700 flex flex-col gap-1">
+                          {t('Total shipping price (USD)', '运费总额（美元）')}
+                          <input type="number" inputMode="decimal" min={0} step="0.01" value={cost} onChange={e => setCost(e.target.value)} placeholder="0.00" className="w-40 border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
+                        </label>
                         <label className="text-xs font-semibold text-gray-700 flex flex-col gap-1">
                           {t('Carrier and tracking number', '物流公司和运单号')}
                           <input type="text" value={note} onChange={e => setNote(e.target.value)} placeholder={t('DHL 1234567890, 4 boxes', '4箱')} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
@@ -420,7 +449,7 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, factoryNames, 
                             className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Start production', '开始生产')}</button>
                         )}
                         {stage === 'production' && (
-                          <button type="button" onClick={() => { setForm({ id: run.id, kind: 'ship' }); setDate(plusDays(7)); setNote(run.shipping || ''); setShipNow({}); }}
+                          <button type="button" onClick={() => { setForm({ id: run.id, kind: 'ship' }); setDate(plusDays(7)); setNote(run.shipping || ''); setMethod(run.shipMethod || ''); setCost(run.shipCost || ''); setShipNow({}); }}
                             className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Finished — mark shipped', '已完成，标记发货')}</button>
                         )}
                         {stage === 'shipped' && mode === 'team' && (
@@ -428,7 +457,7 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, factoryNames, 
                             className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Received', '已收货')}</button>
                         )}
                         {stage === 'shipped' && (
-                          <button type="button" onClick={() => { setForm({ id: run.id, kind: 'ship' }); setDate(run.eta || plusDays(7)); setNote(run.shipping || ''); }}
+                          <button type="button" onClick={() => { setForm({ id: run.id, kind: 'ship' }); setDate(run.eta || plusDays(7)); setNote(run.shipping || ''); setMethod(run.shipMethod || ''); setCost(run.shipCost || ''); }}
                             className={`text-sm font-semibold px-3 py-2.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 ${mode === 'factory' ? 'flex-1' : ''}`}>{t('Update shipping', '更新物流信息')}</button>
                         )}
                         {stage !== 'ordered' && (

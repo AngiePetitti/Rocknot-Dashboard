@@ -29,6 +29,9 @@ interface InvItem {
   currentStock: number;
   unitsSold90d: number;
   unitsSold30d?: number | null;
+  /** Of those, units sold inside Strings Hoodies and bundles (added by the board). */
+  bundle90?: number;
+  bundle30?: number;
   imageUrl?: string;
 }
 
@@ -88,7 +91,25 @@ function Picker<T extends string>({ label, value, options, onChange }: { label: 
 
 export default function ProductionContent() {
   const client = useClient();
-  const [inv, setInv] = useState<InvItem[]>([]);
+  const [rawInv, setInv] = useState<InvItem[]>([]);
+  // Strings sets and blank hoodies also sell inside Strings Hoodies and bundles;
+  // those units are added to the set / hoodie so the pace is the real one.
+  const [bundleAdds, setBundleAdds] = useState<Record<string, { add90: number; add30: number }>>({});
+  useEffect(() => { fetch('/api/production/bundles').then(r => r.json()).then(d => { if (d?.adds && typeof d.adds === 'object') setBundleAdds(d.adds); }).catch(() => {}); }, []);
+  const inv = useMemo<InvItem[]>(() => {
+    const low = (x: string) => x.toLowerCase().replace(/\s+/g, ' ').trim();
+    return rawInv
+      // The listings that only repackage a set or a hoodie are not things to order.
+      .filter(i => !/Strings Hoodie -|^Bundle Hoodie$|^Bundle String (Left|Right)$/i.test(i.product.trim()))
+      .map(i => {
+        const set = i.product.match(/^(\w+) Statement Strings/i);
+        const hood = i.product.match(/Ready Hoodie - (.+)$/i);
+        const key = set && !/hoodie/i.test(i.product) ? `set|${low(set[1])}|${low(i.variant)}` : hood ? `hoodie|${low(hood[1])}|${low(i.variant)}` : '';
+        const a = key ? bundleAdds[key] : undefined;
+        if (!a || (!a.add90 && !a.add30)) return i;
+        return { ...i, unitsSold90d: i.unitsSold90d + a.add90, unitsSold30d: typeof i.unitsSold30d === 'number' ? i.unitsSold30d + a.add30 : i.unitsSold30d, bundle90: a.add90, bundle30: a.add30 };
+      });
+  }, [rawInv, bundleAdds]);
   const [status, setStatus] = useState<'loading' | 'ok' | 'error'>('loading');
   const [reorders, setReorders] = useState<Reorder[]>([]);
   const [storeReady, setStoreReady] = useState(true);
@@ -943,6 +964,11 @@ export default function ProductionContent() {
                       {t('Sold, all options', '全部规格销量')}: <b className="text-gray-700">{g.rows.reduce((n, r) => n + r.unitsSold90d, 0).toLocaleString()}</b> {t('in 90 days', '近90天')}
                       {g.rows.every(r => typeof r.unitsSold30d === 'number') && <> · <b className="text-gray-700">{g.rows.reduce((n, r) => n + (r.unitsSold30d || 0), 0).toLocaleString()}</b> {t('in 30 days', '近30天')}</>}
                     </p>
+                    {g.rows.some(r => r.bundle90) && (
+                      <p className="text-xs text-gray-500">
+                        {t('Includes', '其中包含')} <b className="text-gray-700">{g.rows.reduce((n, r) => n + (r.bundle90 || 0), 0).toLocaleString()}</b> {t('sold inside Strings Hoodies and bundles (90 days), which Shopify’s product page does not count.', '件通过卫衣套装和组合售出（近90天），Shopify 产品页不包含这部分。')}
+                      </p>
+                    )}
                     {editing ? (
                       <form onSubmit={e => { e.preventDefault(); saveFactoryName(g.key); }} className="flex items-center gap-1.5 mt-1.5">
                         <input autoFocus value={factoryDraft} onChange={e => setFactoryDraft(e.target.value)} onBlur={() => saveFactoryName(g.key)}

@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  let body: { id?: string; ids?: string[]; action?: string; qty?: number; eta?: string; stage?: string; estCompletion?: string; shipping?: string; qtys?: Record<string, number>; shipQtys?: Record<string, number> };
+  let body: { id?: string; ids?: string[]; action?: string; qty?: number; eta?: string; stage?: string; estCompletion?: string; shipping?: string; shipMethod?: string; shipCost?: string | number; qtys?: Record<string, number>; shipQtys?: Record<string, number> };
   try {
     body = await req.json();
   } catch {
@@ -90,6 +90,8 @@ export async function PATCH(req: NextRequest) {
     if (body.estCompletion !== undefined) { if (!isDate(body.estCompletion)) return NextResponse.json({ error: 'estCompletion must be YYYY-MM-DD' }, { status: 400 }); patch.estCompletion = body.estCompletion; }
     if (body.eta !== undefined) { if (!isDate(body.eta)) return NextResponse.json({ error: 'eta must be YYYY-MM-DD' }, { status: 400 }); patch.eta = body.eta; }
     if (typeof body.shipping === 'string') patch.shipping = body.shipping.trim().slice(0, 300);
+    if (typeof body.shipMethod === 'string') patch.shipMethod = ['fast_air', 'slow_air', 'boat'].includes(body.shipMethod) ? body.shipMethod : '';
+    if (typeof body.shipCost === 'string' || typeof body.shipCost === 'number') { const c = Number(String(body.shipCost).replace(/[^0-9.]/g, '')); patch.shipCost = c > 0 ? String(Math.round(c * 100) / 100) : ''; }
     if (body.qtys && typeof body.qtys === 'object') patch.qtys = body.qtys;
     try {
       // Approving, and sending back to approval, is for the planners only.
