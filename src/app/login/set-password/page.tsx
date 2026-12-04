@@ -30,7 +30,7 @@ function Inner() {
         setBusy(false); return;
       }
       try { localStorage.setItem('login_by_email', '1'); localStorage.setItem('login_email', email); } catch { /* storage blocked */ }
-      const r = await signIn('password', { email, password: pw, redirect: false }).catch(() => null);
+      const r = await signIn('password', { email, password: pw, redirect: false, callbackUrl: '/dashboard/production' }).catch(() => null);
       window.location.href = r?.ok && !r.error ? '/dashboard/production' : '/login?email=1';
     } catch { setError('That did not save. Please try again. 保存失败，请重试。'); setBusy(false); }
   }

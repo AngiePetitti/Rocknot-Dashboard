@@ -27,7 +27,10 @@ function LoginInner() {
     e.preventDefault();
     if (!email.trim() || !password) return;
     setPwBusy(true); setPwError(false);
-    const res = await signIn('password', { email: email.trim(), password, redirect: false }).catch(() => null);
+    // callbackUrl is passed on purpose: left out, NextAuth uses this page's own
+    // address, and if that carries ?error=… (left by an earlier Google try) it
+    // reports a failure even though the sign-in worked.
+    const res = await signIn('password', { email: email.trim(), password, redirect: false, callbackUrl }).catch(() => null);
     if (res?.ok && !res.error) {
       try { localStorage.setItem('login_by_email', '1'); localStorage.setItem('login_email', email.trim()); } catch { /* storage blocked */ }
       window.location.href = callbackUrl;
@@ -69,7 +72,7 @@ function LoginInner() {
         <h1 className="text-lg font-bold text-gray-800">{client.wordmark} Dashboard</h1>
         <p className="text-sm text-gray-400 mt-1 mb-6">{starting ? 'Signing you back in with Google…' : 'Sign in to continue'}</p>
 
-        {denied && (
+        {denied && !byEmail && (
           <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-4">
             That Google account isn&apos;t on the approved list. Ask an admin to add your email.
           </div>
