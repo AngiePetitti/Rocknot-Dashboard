@@ -82,7 +82,7 @@ export async function PATCH(req: NextRequest) {
   // change what was ordered.
   if (authConfigured() && (await getServerSession(authOptions))?.user?.role === 'factory') {
     const okStage = body.stage === undefined || body.stage === 'ordered' || body.stage === 'production' || body.stage === 'shipped';
-    if (body.action !== 'stage' || !okStage || body.qtys) return NextResponse.json({ error: 'The factory login cannot make this change' }, { status: 403 });
+    if (body.action !== 'stage' || !okStage) return NextResponse.json({ error: 'The factory login cannot make this change' }, { status: 403 });
     const ids = Array.isArray(body.ids) ? body.ids : [];
     const open = new Set((await getReorders()).filter(r => r.status === 'open' && r.stage !== 'pending').map(r => r.id));
     if (ids.length === 0 || ids.some(i => !open.has(i))) return NextResponse.json({ error: 'Order not found' }, { status: 404 });

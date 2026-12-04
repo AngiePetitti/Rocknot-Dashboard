@@ -247,9 +247,9 @@ export async function deleteReport(email: string, reportId: string): Promise<voi
 // Stage (Production Board) is where an OPEN line is in the factory pipeline;
 // PO groups the lines made in one production run.
 const REORDERS_TAB = 'Reorders';
-const REORDER_COLS = 17;
-const REORDER_RANGE = `${REORDERS_TAB}!A2:Q`;
-const REORDER_HEADER = ['Id', 'Product', 'Variant', 'Qty', 'Ordered Date', 'Ordered By', 'Status', 'Received Date', 'Expected', 'Stage', 'PO', 'Stage Date', 'Est Completion', 'Shipping', 'Approved By', 'Ship Method', 'Ship Cost'];
+const REORDER_COLS = 18;
+const REORDER_RANGE = `${REORDERS_TAB}!A2:R`;
+const REORDER_HEADER = ['Id', 'Product', 'Variant', 'Qty', 'Ordered Date', 'Ordered By', 'Status', 'Received Date', 'Expected', 'Stage', 'PO', 'Stage Date', 'Est Completion', 'Shipping', 'Approved By', 'Ship Method', 'Ship Cost', 'Ordered Qty'];
 
 // pending    — requested from the "Needs ordering" list, waiting for approval
 // ordered    — approved; in the factory's queue, not started
@@ -276,6 +276,7 @@ export interface Reorder {
   approvedBy?: string;   // who approved the order
   shipMethod?: string;   // fast_air | slow_air | boat
   shipCost?: string;     // total shipping price for the shipment, as typed (e.g. 420.50)
+  origQty?: number;      // what was first ordered, kept once the quantity is changed (e.g. rounded to full boxes)
 }
 
 let reordersTabEnsured = false;
@@ -316,11 +317,12 @@ function rowToReorder(r: string[]): Reorder | null {
     approvedBy: (r[14] || '').trim() || undefined,
     shipMethod: (r[15] || '').trim() || undefined,
     shipCost: (r[16] || '').trim() || undefined,
+    origQty: Number(String(r[17] || '').replace(/[^0-9.]/g, '')) || undefined,
   };
 }
 
 function reorderToRow(r: Reorder): string[] {
-  return [r.id, r.product, r.variant, String(r.qty), r.orderedDate, r.orderedBy, r.status, r.receivedDate || '', r.eta || '', r.stage, r.po || '', r.stageDate || '', r.estCompletion || '', r.shipping || '', r.approvedBy || '', r.shipMethod || '', r.shipCost || ''];
+  return [r.id, r.product, r.variant, String(r.qty), r.orderedDate, r.orderedBy, r.status, r.receivedDate || '', r.eta || '', r.stage, r.po || '', r.stageDate || '', r.estCompletion || '', r.shipping || '', r.approvedBy || '', r.shipMethod || '', r.shipCost || '', r.origQty ? String(r.origQty) : ''];
 }
 
 const padRow = (row: string[]): string[] => {
@@ -391,7 +393,12 @@ export async function updateReorders(ids: string[], patch: ReorderPatch): Promis
     if (patch.shipMethod !== undefined) row[15] = patch.shipMethod;
     if (patch.shipCost !== undefined) row[16] = patch.shipCost;
     const q = patch.qtys?.[(raw[0] || '').trim()];
-    if (q !== undefined && q > 0) row[3] = String(Math.round(q));
+    if (q !== undefined && q > 0 && String(Math.round(q)) !== row[3]) {
+      // Keep what was first ordered; back at that number, the note goes away.
+      if (!row[17]) row[17] = row[3];
+      row[3] = String(Math.round(q));
+      if (row[17] === row[3]) row[17] = '';
+    }
     updates.push({ range: `${REORDERS_TAB}!A${idx + 2}`, majorDimension: 'ROWS', values: [row] });
   });
   if (updates.length === 0) throw new Error('Reorder not found');
