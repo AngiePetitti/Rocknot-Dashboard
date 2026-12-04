@@ -75,9 +75,15 @@ export const authOptions: NextAuthOptions = {
       const checkedAt = (token.roleCheckedAt as number | undefined) ?? 0;
       if (token.role === undefined || now - checkedAt > 900) {
         try {
-          token.role = (await roleFor(token.email as string | undefined)) ?? null;
+          // strict: a failed read of the people list throws, so a signed-in person is
+          // never signed out just because the list could not be read for a moment.
+          token.role = (await roleFor(token.email as string | undefined, true)) ?? null;
           token.roleCheckedAt = now;
-        } catch { /* transient lookup failure — keep existing role */ }
+        } catch {
+          // Transient lookup failure: keep the role already known. With no role
+          // known yet, deny rather than let an unknown role through.
+          if (token.role === undefined) token.role = null;
+        }
       }
       return token;
     },

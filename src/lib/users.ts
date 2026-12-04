@@ -68,7 +68,7 @@ async function ensureTab(): Promise<void> {
 }
 
 let cache: { at: number; users: StoredUser[] } | null = null;
-export async function getStoredUsers(): Promise<StoredUser[]> {
+export async function getStoredUsers(strict = false): Promise<StoredUser[]> {
   if (!storeConfigured()) return [];
   if (cache && Date.now() - cache.at < 10_000) return cache.users;
   try {
@@ -79,7 +79,9 @@ export async function getStoredUsers(): Promise<StoredUser[]> {
       .filter((u: StoredUser) => u.email);
     cache = { at: Date.now(), users };
     return await seedProfileAdmins(users);
-  } catch {
+  } catch (err) {
+    // strict: the caller must not mistake 'the list could not be read' for 'not on the list'.
+    if (strict && !cache) throw err;
     return cache?.users ?? [];
   }
 }
@@ -116,12 +118,12 @@ async function writeStoredUsers(users: StoredUser[]): Promise<void> {
 }
 
 // Resolve a role at sign-in. Env admins always win; then the sheet; then env
-// members. Not found → null (denied). Never throws.
-export async function roleFor(email?: string | null): Promise<Role | null> {
+// members. Not found → null (denied). Never throws unless strict, where an unreadable list throws.
+export async function roleFor(email?: string | null, strict = false): Promise<Role | null> {
   const e = (email || '').toLowerCase().trim();
   if (!e) return null;
   if (envAdmins().includes(e)) return 'admin';
-  const stored = await getStoredUsers();
+  const stored = await getStoredUsers(strict);
   const u = stored.find(x => x.email === e);
   if (u) return u.role;
   if (envMembers().includes(e)) return 'team';
