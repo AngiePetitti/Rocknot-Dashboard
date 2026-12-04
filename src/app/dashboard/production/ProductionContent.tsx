@@ -628,7 +628,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     { key: 'approve' as const, step: 2, label: t('To approve', '待批准'),             count: pendingRuns.length },
     { key: 'factory' as const, step: 3, label: t('Factory queue', '工厂待开工'),            count: queueCount },
     { key: 'making' as const,  step: 4, label: t('In production & shipping', '生产与发货'), count: makingCount },
-    { key: 'history' as const, step: 5, label: t('Made & received', '已生产与已收货'), count: history.received.length + history.shipped.length },
+    { key: 'history' as const, step: 5, label: t('Shipped & received', '已发货与已收货'), count: history.received.length + history.shipped.length },
   ];
   // Orders now go straight to the factory queue. The approval step only shows
   // while requests made before that change are still waiting in it.
@@ -809,7 +809,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                     <div key={run.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-white border border-gray-100 rounded-lg px-3 py-2 text-xs text-gray-600">
                       <span className="font-semibold text-gray-800 flex-1 min-w-0 break-words">{run.product}</span>
                       <span>{run.lines.map(l => `${l.variant ? l.variant + ' ' : ''}×${l.qty}`).join(' · ')}</span>
-                      <span>{run.lines[0].shipping === 'Already made on another order' ? t('Taken off: already made on another order', '已移除：已在其他订单中生产') : t('Received', '已收货')} {dt(run.lines[0].receivedDate)}</span>
+                      <span>{run.lines[0].shipping === 'Already made on another order' ? t('Taken off: already shipped on another order', '已移除：已在其他订单中发货') : t('Received', '已收货')} {dt(run.lines[0].receivedDate)}</span>
                       <button type="button" onClick={() => updateRun(run.lines.map(l => l.id), { stage: 'shipped' })} className="font-semibold text-gray-500 hover:text-gray-800 underline">{t('Undo', '撤销')}</button>
                     </div>
                   ))}
@@ -825,7 +825,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
         <section aria-label="Made and received">
           <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
             <div className="flex-1 min-w-[220px]">
-              <h2 className="text-base font-bold text-gray-900">{t('Made and received', '已生产与已收货')}</h2>
+              <h2 className="text-base font-bold text-gray-900">{t('Shipped and received', '已发货与已收货')}</h2>
               <p className="text-sm text-gray-600 mt-0.5">
                 <b className="text-gray-900">{history.receivedUnits.toLocaleString()}</b> {t(`units received in ${history.received.length} orders`, `件已收货（${history.received.length} 个订单）`)}
                 {' · '}<b className="text-gray-900">{history.shippedUnits.toLocaleString()}</b> {t(`units shipped and on the way in ${history.shipped.length} orders`, `件已发货在途（${history.shipped.length} 个订单）`)}
@@ -841,10 +841,10 @@ export default function ProductionContent({ factory = false }: { factory?: boole
               ))}
             </div>
           </div>
-          {([['received', t('Received', '已收货'), history.received], ['shipped', t('Shipped, on the way', '已发货，在途'), history.shipped], ['takenOff', t('Taken off as already made (not counted in the totals)', '已移除：已在其他订单中生产（不计入合计）'), history.takenOff]] as const).map(([kind, title, list]) => (
+          {([['received', t('Received', '已收货'), history.received], ['shipped', t('Shipped, on the way', '已发货，在途'), history.shipped], ['takenOff', t('Taken off as already shipped (not counted in the totals)', '已移除：已在其他订单中发货（不计入合计）'), history.takenOff]] as const).map(([kind, title, list]) => (
             <div key={kind} className="mb-4">
               <h3 className="text-sm font-bold text-gray-800 mb-1.5">{title} <span className="font-normal text-gray-500">({list.length})</span></h3>
-              {list.length === 0 && <p className="text-sm text-gray-500 bg-white border border-gray-100 rounded-lg px-3 py-3">{kind === 'received' ? t(`Nothing was marked received in the last ${historyDays} days.`, `近${historyDays}天没有已收货的订单。`) : kind === 'takenOff' ? t(`No sizes were taken off as already made in the last ${historyDays} days.`, `近${historyDays}天没有因已生产而移除的规格。`) : t(`Nothing shipped in the last ${historyDays} days is still on the way.`, `近${historyDays}天没有在途的发货。`)}</p>}
+              {list.length === 0 && <p className="text-sm text-gray-500 bg-white border border-gray-100 rounded-lg px-3 py-3">{kind === 'received' ? t(`Nothing was marked received in the last ${historyDays} days.`, `近${historyDays}天没有已收货的订单。`) : kind === 'takenOff' ? t(`No sizes were taken off as already shipped in the last ${historyDays} days.`, `近${historyDays}天没有因已发货而移除的规格。`) : t(`Nothing shipped in the last ${historyDays} days is still on the way.`, `近${historyDays}天没有在途的发货。`)}</p>}
               <div className="flex flex-col gap-1.5">
                 {list.map(run => {
                   const img = imageFor(run.product);

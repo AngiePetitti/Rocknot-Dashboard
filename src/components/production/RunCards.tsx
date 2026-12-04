@@ -505,12 +505,12 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
                           e.preventDefault();
                           const doneIds = run.lines.filter(l => doneNow[l.id]).map(l => l.id);
                           const changed = Object.fromEntries(run.lines.filter(l => !doneNow[l.id] && newQty[l.id] > 0 && newQty[l.id] !== l.qty).map(l => [l.id, newQty[l.id]]));
-                          if (doneIds.length && !window.confirm(zh ? 'Take the ticked sizes off this order because they were already made? 确认将勾选的规格从此订单中移除（已生产过）？' : 'Take the ticked sizes off this order because they were already made?')) return;
+                          if (doneIds.length && !window.confirm(zh ? 'Take the ticked sizes off this order because they were already shipped? 确认将勾选的规格从此订单中移除（已发货）？' : 'Take the ticked sizes off this order because they were already shipped?')) return;
                           if (Object.keys(changed).length || doneIds.length) onUpdate(ids, { ...(Object.keys(changed).length ? { qtys: changed } : {}), ...(doneIds.length ? { doneIds } : {}) });
                           setForm(null);
                         }}
                         className="mt-2.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 flex flex-col gap-2">
-                        <p className="text-xs font-semibold text-gray-700">{t('Change quantities, for example to full boxes. Tick "Already made" for a size that was made on another order, so it is not made twice.', '修改数量，例如按整箱调整。如果某规格已在其他订单中生产，请勾选“已生产”，避免重复生产。')}</p>
+                        <p className="text-xs font-semibold text-gray-700">{t('Change quantities, for example to full boxes. Tick "Already shipped" for a size that already shipped on another order, so it is not made twice.', '修改数量，例如按整箱调整。如果某规格已在其他订单中发货，请勾选“已发货”，避免重复生产。')}</p>
                         {run.lines.map(l => (
                           <div key={l.id} className="flex flex-wrap items-center gap-2 text-sm text-gray-800">
                             <span className={`flex-1 min-w-[6rem] break-words ${doneNow[l.id] ? 'line-through text-gray-400' : ''}`}>{l.variant || t('One size', '均码')}</span>
@@ -520,7 +520,7 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
                             <span className="text-xs text-gray-500 whitespace-nowrap">{t(`ordered ${(l.origQty || l.qty).toLocaleString()}`, `原订 ${(l.origQty || l.qty).toLocaleString()}`)}</span>
                             <label className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 whitespace-nowrap">
                               <input type="checkbox" checked={!!doneNow[l.id]} onChange={e => setDoneNow(prev => ({ ...prev, [l.id]: e.target.checked }))} className="w-4 h-4" />
-                              {t('Already made', '已生产')}
+                              {t('Already shipped', '已发货')}
                             </label>
                           </div>
                         ))}
@@ -533,7 +533,7 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
 
                     {!open && (stage === 'ordered' || stage === 'production') && (mode === 'factory' || canPlan) && (
                       <button type="button" onClick={() => { setForm({ id: run.id, kind: 'qty' }); setNewQty({}); setDoneNow({}); }}
-                        className="mt-2 text-xs font-semibold text-violet-700 hover:text-violet-900 underline">{t('Change quantities or mark a size already made', '修改数量或标记已生产')}</button>
+                        className="mt-2 text-xs font-semibold text-violet-700 hover:text-violet-900 underline">{t('Change quantities or mark a size already shipped', '修改数量或标记已发货')}</button>
                     )}
 
                     {!open && (
