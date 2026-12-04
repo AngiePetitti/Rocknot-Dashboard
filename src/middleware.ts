@@ -132,6 +132,7 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  // Run on everything except Next internals and static assets.
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|icon.svg|brand-icon|brands/|robots.txt).*)'],
+  // Run on everything except Next internals and static assets. The logo files
+  // are listed so the sign-in page can show the logo before anyone is signed in.
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|icon.svg|brand-icon|brands/|logo\\.png|[^/]+-logo\\.png|robots.txt).*)'],
 };
