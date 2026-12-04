@@ -397,7 +397,7 @@ export default function ProductionContent() {
     try {
       const res = await fetch('/api/reorders', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lines, orderedDate: todayPst(), eta: etaByGroup[g.key] ?? plusDays(30), stage: stageByGroup[g.key] || 'ordered' }),
+        body: JSON.stringify({ lines, orderedDate: todayPst(), eta: etaByGroup[g.key] || '', stage: stageByGroup[g.key] || 'ordered' }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setError(d?.error || 'Could not save the order. Try again.'); return; }
@@ -509,7 +509,7 @@ export default function ProductionContent() {
       const product = `[${c.kind === 'sample' ? 'Sample 样品' : 'New 新品'}] ${c.name}${c.note ? ` · ${c.note}` : ''}`;
       const res = await fetch('/api/reorders', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lines: c.lines.map(l => ({ product, variant: l.option, qty: l.qty })), orderedDate: todayPst(), eta: plusDays(30) }),
+        body: JSON.stringify({ lines: c.lines.map(l => ({ product, variant: l.option, qty: l.qty })), orderedDate: todayPst() }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setError(d?.error || 'Could not place the order. Try again.'); return; }
@@ -1112,8 +1112,8 @@ export default function ProductionContent() {
                       : <span className="text-gray-400">{t('Tick what to make', '勾选要生产的规格')}</span>}
                   </p>
                   <label className="text-xs text-gray-500 flex items-center gap-1.5">
-                    {t('Need by', '交货期限')}
-                    <input type="date" value={etaByGroup[g.key] ?? plusDays(30)} onChange={e => setEtaByGroup(prev => ({ ...prev, [g.key]: e.target.value }))}
+                    {t('Need by (optional)', '交货期限（可不填）')}
+                    <input type="date" value={etaByGroup[g.key] ?? ''} onChange={e => setEtaByGroup(prev => ({ ...prev, [g.key]: e.target.value }))}
                       className="text-sm border border-gray-200 rounded-lg px-2 py-1.5 text-gray-800" />
                   </label>
                   <label className="text-xs text-gray-500 flex items-center gap-1.5">
