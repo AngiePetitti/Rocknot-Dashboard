@@ -34,7 +34,7 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
       .filter(r => r.status === 'open' && r.stage !== 'pending')
       .map(r => ({
         id: r.id, product: r.product, variant: r.variant, qty: r.qty, stage: r.stage, po: r.po,
-        orderedDate: r.orderedDate, eta: r.eta, estCompletion: r.estCompletion, shipping: r.shipping, stageDate: r.stageDate,
+        orderedDate: r.orderedDate, eta: r.eta, estCompletion: r.estCompletion, shipping: r.shipping, shipMethod: r.shipMethod, shipCost: r.shipCost, stageDate: r.stageDate,
         status: r.status,
       }));
     const imagesOut: Record<string, string> = {};
@@ -54,7 +54,7 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
 
 export async function PATCH(req: NextRequest, { params }: { params: { token: string } }) {
   if (!(await allowed(params.token))) return NextResponse.json({ error: 'This link is not valid.' }, { status: 404 });
-  let body: { ids?: string[]; stage?: string; estCompletion?: string; shipping?: string; eta?: string; shipQtys?: Record<string, number> };
+  let body: { ids?: string[]; stage?: string; estCompletion?: string; shipping?: string; shipMethod?: string; shipCost?: string | number; eta?: string; shipQtys?: Record<string, number> };
   try {
     body = await req.json();
   } catch {
@@ -78,6 +78,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { token: str
   if (body.estCompletion !== undefined) { if (!isDate(body.estCompletion)) return NextResponse.json({ error: 'Date must be YYYY-MM-DD' }, { status: 400 }); patch.estCompletion = body.estCompletion; }
   if (body.eta !== undefined) { if (!isDate(body.eta)) return NextResponse.json({ error: 'Date must be YYYY-MM-DD' }, { status: 400 }); patch.eta = body.eta; }
   if (typeof body.shipping === 'string') patch.shipping = body.shipping.trim().slice(0, 300);
+  if (typeof body.shipMethod === 'string') patch.shipMethod = ['fast_air', 'slow_air', 'boat'].includes(body.shipMethod) ? body.shipMethod : '';
+  if (typeof body.shipCost === 'string' || typeof body.shipCost === 'number') { const c = Number(String(body.shipCost).replace(/[^0-9.]/g, '')); patch.shipCost = c > 0 ? String(Math.round(c * 100) / 100) : ''; }
   if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Nothing to update' }, { status: 400 });
 
   try {
