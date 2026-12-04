@@ -194,8 +194,8 @@ export default function ProductionContent() {
   const t = (en: string, cn: string) => zh ? `${en} ${cn}` : en;
   const dt = (iso?: string) => zh && iso ? `${shortDate(iso)} (${zhDate(iso)})` : shortDate(iso);
 
-  const [paceMode, setPaceMode] = useState<'30' | '90'>('30');
-  const [target, setTarget] = useState<'60' | '90' | '120'>('60');
+  const [paceMode, setPaceMode] = useState<'30' | '90'>('90');
+  const [target, setTarget] = useState<'60' | '90' | '120'>('120');
   const [view, setView] = useState<'now' | 'next' | 'all' | 'later'>('now');
   const [sort, setSort] = useState<'most' | 'least' | 'name'>('most');
   const [category, setCategory] = useState('all');
@@ -205,6 +205,8 @@ export default function ProductionContent() {
   // Per-variant overrides of the suggested selection (tick + quantity).
   const [picks, setPicks] = useState<Record<string, { on?: boolean; qty?: number }>>({});
   const [etaByGroup, setEtaByGroup] = useState<Record<string, string>>({});
+  // Orders placed before the board existed are logged at the stage they are already at.
+  const [stageByGroup, setStageByGroup] = useState<Record<string, 'ordered' | 'production' | 'shipped'>>({});
   const [savingGroup, setSavingGroup] = useState<string | null>(null);
   const [editFactory, setEditFactory] = useState<string | null>(null);
   const [factoryDraft, setFactoryDraft] = useState('');
@@ -395,7 +397,7 @@ export default function ProductionContent() {
     try {
       const res = await fetch('/api/reorders', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lines, orderedDate: todayPst(), eta: etaByGroup[g.key] ?? plusDays(30) }),
+        body: JSON.stringify({ lines, orderedDate: todayPst(), eta: etaByGroup[g.key] ?? plusDays(30), stage: stageByGroup[g.key] || 'ordered' }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setError(d?.error || 'Could not save the order. Try again.'); return; }
@@ -1114,9 +1116,18 @@ export default function ProductionContent() {
                     <input type="date" value={etaByGroup[g.key] ?? plusDays(30)} onChange={e => setEtaByGroup(prev => ({ ...prev, [g.key]: e.target.value }))}
                       className="text-sm border border-gray-200 rounded-lg px-2 py-1.5 text-gray-800" />
                   </label>
+                  <label className="text-xs text-gray-500 flex items-center gap-1.5">
+                    {t('Status', '状态')}
+                    <select value={stageByGroup[g.key] || 'ordered'} onChange={e => setStageByGroup(prev => ({ ...prev, [g.key]: e.target.value as 'ordered' | 'production' | 'shipped' }))}
+                      className="text-sm border border-gray-200 rounded-lg px-2 py-1.5 text-gray-800 bg-white">
+                      <option value="ordered">{t('New or already ordered', '新订单或已下单')}</option>
+                      <option value="production">{t('Already in production', '已在生产')}</option>
+                      <option value="shipped">{t('Already shipped', '已发货')}</option>
+                    </select>
+                  </label>
                   <button type="button" disabled={selected.length === 0 || savingGroup === g.key || !storeReady} onClick={() => createRun(g)}
                     className="text-sm font-bold px-4 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:bg-gray-200 disabled:text-gray-400">
-                    {savingGroup === g.key ? t('Sending…', '提交中…') : t('Place order', '下单')}
+                    {savingGroup === g.key ? t('Sending…', '提交中…') : (stageByGroup[g.key] || 'ordered') === 'ordered' ? t('Place order', '下单') : t('Log order', '记录订单')}
                   </button>
                 </div>
               </article>
