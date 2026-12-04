@@ -54,11 +54,19 @@ export function salesCanOpen(pathname: string): boolean {
   return p.startsWith('/dashboard/showroom/') || p.startsWith('/api/showroom/');
 }
 
-/** Pages and API routes a factory login may open: the Production Board and the factory order API behind it. */
-export function factoryCanOpen(pathname: string): boolean {
+// What the Production Board reads. A factory login sees the whole board
+// (every step), so it may read these; it may not write to any of them except
+// moving an order through production (PATCH /api/reorders, limited again
+// inside that route).
+const FACTORY_READS = ['/api/reorders', '/api/production', '/api/production/bundles', '/api/production/upload', '/api/discontinued', '/api/windsor/inventory'];
+
+/** Pages and API routes a factory login may open: the Production Board and what it reads. */
+export function factoryCanOpen(pathname: string, method = 'GET'): boolean {
   const p = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   if (p.startsWith('/api/auth') || p.startsWith('/login')) return true;
-  return p === '/dashboard/production' || p.startsWith('/api/factory/');
+  if (p === '/dashboard/production' || p.startsWith('/api/factory/')) return true;
+  if (method === 'GET') return FACTORY_READS.includes(p);
+  return method === 'PATCH' && p === '/api/reorders';
 }
 
 /** Any stored or submitted role string → a Role (unknown values are 'team'). */

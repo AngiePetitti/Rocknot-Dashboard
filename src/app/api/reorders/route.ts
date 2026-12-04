@@ -77,6 +77,17 @@ export async function PATCH(req: NextRequest) {
   }
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 
+  // A factory login may only move an order between its own three stages and
+  // update its dates and shipping details: never approve, receive, delete or
+  // change what was ordered.
+  if (authConfigured() && (await getServerSession(authOptions))?.user?.role === 'factory') {
+    const okStage = body.stage === undefined || body.stage === 'ordered' || body.stage === 'production' || body.stage === 'shipped';
+    if (body.action !== 'stage' || !okStage || body.qtys) return NextResponse.json({ error: 'The factory login cannot make this change' }, { status: 403 });
+    const ids = Array.isArray(body.ids) ? body.ids : [];
+    const open = new Set((await getReorders()).filter(r => r.status === 'open' && r.stage !== 'pending').map(r => r.id));
+    if (ids.length === 0 || ids.some(i => !open.has(i))) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+  }
+
   // Production Board: act on a whole production run (every line id given).
   //   stage 'ordered'   — approve a request (records who approved; may carry
   //                       adjusted per-line quantities)

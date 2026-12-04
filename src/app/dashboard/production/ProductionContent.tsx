@@ -89,7 +89,7 @@ function Picker<T extends string>({ label, value, options, onChange }: { label: 
   );
 }
 
-export default function ProductionContent() {
+export default function ProductionContent({ factory = false }: { factory?: boolean }) {
   const client = useClient();
   const [rawInv, setInv] = useState<InvItem[]>([]);
   // Strings sets and blank hoodies also sell inside Strings Hoodies and bundles;
@@ -196,7 +196,7 @@ export default function ProductionContent() {
   }
   // Show Chinese beside the English across the whole board (remembered per browser).
   const [zh, setZh] = useState(false);
-  useEffect(() => { try { setZh(window.localStorage.getItem('pb_zh') === '1'); } catch { /* private mode */ } }, []);
+  useEffect(() => { try { const v = window.localStorage.getItem('pb_zh'); setZh(v === '1' || (v === null && factory)); } catch { setZh(factory); } }, [factory]);
   const toggleZh = () => setZh(v => { try { window.localStorage.setItem('pb_zh', v ? '0' : '1'); } catch { /* private mode */ } return !v; });
   const t = (en: string, cn: string) => zh ? `${en} ${cn}` : en;
   const dt = (iso?: string) => zh && iso ? `${shortDate(iso)} (${zhDate(iso)})` : shortDate(iso);
@@ -769,7 +769,7 @@ export default function ProductionContent() {
               </div>
             ) : <p className="text-xs text-gray-500">{t('The link is not available yet. Reload the page.', '链接暂不可用，请刷新页面。')}</p>}
           </div>
-          <RunStages runs={runs} show={['ordered']} mode="team" imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} order={queueOrder} onReorder={canPlan !== false ? reorderQueue : undefined} onAddFiles={canPlan !== false ? addRunFiles : undefined} onRemoveFile={canPlan !== false ? removeRunFile : undefined} factoryNames={factoryNames}
+          <RunStages runs={runs} show={['ordered']} mode={factory ? 'factory' : 'team'} imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} order={queueOrder} onReorder={canPlan !== false ? reorderQueue : undefined} onAddFiles={canPlan !== false ? addRunFiles : undefined} onRemoveFile={canPlan !== false ? removeRunFile : undefined} factoryNames={factoryNames}
             onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} canPlan={canPlan !== false} />
         </section>
       )}
@@ -777,7 +777,7 @@ export default function ProductionContent() {
       {/* ── Step 4: being made, then on its way ── */}
       {tab === 'making' && (
         <section aria-label="In production and shipping">
-          <RunStages runs={runs} show={['production', 'shipped']} mode="team" imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} onAddFiles={canPlan !== false ? addRunFiles : undefined} onRemoveFile={canPlan !== false ? removeRunFile : undefined} factoryNames={factoryNames}
+          <RunStages runs={runs} show={['production', 'shipped']} mode={factory ? 'factory' : 'team'} imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} onAddFiles={canPlan !== false ? addRunFiles : undefined} onRemoveFile={canPlan !== false ? removeRunFile : undefined} factoryNames={factoryNames}
             onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} canPlan={canPlan !== false} />
           {receivedRuns.length > 0 && (
             <div className="mt-3">
