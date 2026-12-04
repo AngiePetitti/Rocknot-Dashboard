@@ -31,13 +31,13 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
   async function update(ids: string[], patch: RunPatch) {
     if (patch.stage === 'received' || patch.stage === 'pending') return;
     const before = lines;
-    const { stage, shipQtys, ...fields } = patch;
-    if (!shipQtys) setLines(prev => prev.map(l => !ids.includes(l.id) ? l : { ...l, ...fields, ...(stage ? { stage, stageDate: todayPst() } : {}) }));
+    const { stage, shipQtys, qtys, ...fields } = patch;
+    if (!shipQtys) setLines(prev => prev.map(l => !ids.includes(l.id) ? l : { ...l, ...fields, ...(qtys?.[l.id] ? { qty: qtys[l.id] } : {}), ...(stage ? { stage, stageDate: todayPst() } : {}) }));
     setError('');
     try {
       const res = await fetch(`/api/factory/${token}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, ...patch }) });
       if (!res.ok) throw new Error();
-      if (shipQtys) load();
+      if (shipQtys || qtys) load();
     } catch { setLines(before); setError('That change did not save. Please try again. 更改未保存，请重试。'); }
   }
 

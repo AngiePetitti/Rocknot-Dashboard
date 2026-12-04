@@ -13,7 +13,7 @@ export interface Line {
   id: string; product: string; variant: string; qty: number;
   orderedDate: string; orderedBy?: string; status: 'open' | 'received';
   receivedDate?: string; eta?: string; stage?: Stage; po?: string; stageDate?: string;
-  estCompletion?: string; shipping?: string; approvedBy?: string; shipMethod?: string; shipCost?: string;
+  estCompletion?: string; shipping?: string; approvedBy?: string; shipMethod?: string; shipCost?: string; origQty?: number;
 }
 
 export interface Run {
@@ -29,7 +29,7 @@ export const SHIP_METHODS = [
   { key: 'boat', en: 'By boat', zh: '海运', days: 40 },
 ] as const;
 
-export interface RunPatch { stage?: Stage | 'received'; estCompletion?: string; shipping?: string; shipMethod?: string; shipCost?: string; eta?: string; /** Units shipping now per line id, when only part of the order ships. */ shipQtys?: Record<string, number> }
+export interface RunPatch { stage?: Stage | 'received'; estCompletion?: string; shipping?: string; shipMethod?: string; shipCost?: string; eta?: string; /** New quantity per line id (e.g. rounded to full boxes). */ qtys?: Record<string, number>; /** Units shipping now per line id, when only part of the order ships. */ shipQtys?: Record<string, number> }
 
 // Hand-typed order names never byte-match Shopify's strings (curly quotes,
 // hyphens, "Default Title") — compare on letters and digits only.
@@ -264,7 +264,8 @@ interface StagesProps {
 
 export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, onRemoveFile, order, onReorder, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote, bilingual, canPlan = true }: StagesProps) {
   // Which card has its "start" / "ship" form open, and the form's values.
-  const [form, setForm] = useState<{ id: string; kind: 'start' | 'ship' } | null>(null);
+  const [form, setForm] = useState<{ id: string; kind: 'start' | 'ship' | 'qty' } | null>(null);
+  const [newQty, setNewQty] = useState<Record<string, number>>({});
   const [date, setDate] = useState('');
   const [note, setNote] = useState('');
   const [drag, setDrag] = useState<string | null>(null);
@@ -365,6 +366,7 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
                           {run.lines.map(l => (
                             <span key={l.id} className="text-sm bg-gray-100 text-gray-800 rounded-md px-1.5 py-0.5">
                               {l.variant ? `${l.variant} ` : ''}<b>×{l.qty.toLocaleString()}</b>
+                              {l.origQty && l.origQty !== l.qty ? <span className="text-xs text-amber-800"> ({t(`ordered ${l.origQty.toLocaleString()}`, `原订 ${l.origQty.toLocaleString()}`)})</span> : null}
                             </span>
                           ))}
                         </div>
@@ -495,6 +497,36 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
                           <button type="button" onClick={() => setForm(null)} className="text-sm px-2 py-2 text-gray-500">{t('Cancel', '取消')}</button>
                         </div>
                       </form>
+                    )}
+
+                    {open === 'qty' && (
+                      <form onSubmit={e => {
+                          e.preventDefault();
+                          const changed = Object.fromEntries(run.lines.filter(l => newQty[l.id] > 0 && newQty[l.id] !== l.qty).map(l => [l.id, newQty[l.id]]));
+                          if (Object.keys(changed).length) onUpdate(ids, { qtys: changed });
+                          setForm(null);
+                        }}
+                        className="mt-2.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 flex flex-col gap-2">
+                        <p className="text-xs font-semibold text-gray-700">{t('Change quantities, for example to full boxes', '修改数量，例如按整箱调整')}</p>
+                        {run.lines.map(l => (
+                          <label key={l.id} className="flex items-center gap-2 text-sm text-gray-800">
+                            <span className="flex-1 min-w-0 break-words">{l.variant || t('One size', '均码')}</span>
+                            <input type="number" inputMode="numeric" min={1} value={newQty[l.id] ?? l.qty}
+                              onChange={e => setNewQty(prev => ({ ...prev, [l.id]: Math.max(0, Math.round(Number(e.target.value) || 0)) }))}
+                              className="w-24 border border-gray-300 rounded-md px-2 py-1.5 text-sm text-right" />
+                            <span className="text-xs text-gray-500 whitespace-nowrap">{t(`ordered ${(l.origQty || l.qty).toLocaleString()}`, `原订 ${(l.origQty || l.qty).toLocaleString()}`)}</span>
+                          </label>
+                        ))}
+                        <div className="flex items-center gap-2">
+                          <button type="submit" className="text-sm font-bold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Save quantities', '保存数量')}</button>
+                          <button type="button" onClick={() => setForm(null)} className="text-sm px-2 py-2 text-gray-500">{t('Cancel', '取消')}</button>
+                        </div>
+                      </form>
+                    )}
+
+                    {!open && (stage === 'ordered' || stage === 'production') && (mode === 'factory' || canPlan) && (
+                      <button type="button" onClick={() => { setForm({ id: run.id, kind: 'qty' }); setNewQty({}); }}
+                        className="mt-2 text-xs font-semibold text-violet-700 hover:text-violet-900 underline">{t('Change quantities', '修改数量')}</button>
                     )}
 
                     {!open && (

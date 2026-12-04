@@ -434,7 +434,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
         body: JSON.stringify({ action: 'stage', ids, ...patch }),
       });
       if (!res.ok) throw new Error();
-      if (shipQtys) loadReorders();
+      if (shipQtys || qtys) loadReorders();
     } catch { setReorders(before); setError('That change did not save. Try again.'); }
   }
 
