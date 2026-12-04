@@ -33,7 +33,14 @@ interface InvItem {
   bundle90?: number;
   bundle30?: number;
   imageUrl?: string;
+  /** Days since the product went on sale; missing = unknown. */
+  daysLive?: number;
 }
+// A product on sale for less than the window has all its sales packed into
+// fewer days, so the pace divides by the days it has really been selling
+// (never fewer than 14, so a launch week does not set the pace on its own).
+const paceDays = (i: { daysLive?: number }, window: number) =>
+  typeof i.daysLive === 'number' && i.daysLive < window ? Math.max(14, i.daysLive) : window;
 
 type Reorder = Line;
 
@@ -274,7 +281,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
       const key = normKey(i.product, i.variant);
       if (skipped.has(key)) continue;
       const use30 = paceMode === '30' && typeof i.unitsSold30d === 'number';
-      const pace = use30 ? (i.unitsSold30d as number) / 30 : i.unitsSold90d / 90;
+      const pace = use30 ? (i.unitsSold30d as number) / paceDays(i, 30) : i.unitsSold90d / paceDays(i, 90);
       const stock = Math.max(0, i.currentStock);
       const cover = pace > 0 ? stock / pace : null;
       const level: Level = pace <= 0 ? (stock > 0 ? 'idle' : 'idle')
@@ -376,7 +383,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
   const lineNote = (l: Line): string => {
     const item = inv.find(i => normKey(i.product, i.variant) === normKey(l.product, l.variant));
     if (!item) return '';
-    const pace = paceMode === '30' && typeof item.unitsSold30d === 'number' ? item.unitsSold30d / 30 : item.unitsSold90d / 90;
+    const pace = paceMode === '30' && typeof item.unitsSold30d === 'number' ? item.unitsSold30d / paceDays(item, 30) : item.unitsSold90d / paceDays(item, 90);
     if (pace <= 0) return '';
     // Shipped: the arrival date. In production: a week after it is finished.
     // Not started: the date it was asked for.
@@ -1074,6 +1081,11 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                       {t('Sold, all options', '全部规格销量')}: <b className="text-gray-700">{g.rows.reduce((n, r) => n + r.unitsSold90d, 0).toLocaleString()}</b> {t('in 90 days', '近90天')}
                       {g.rows.every(r => typeof r.unitsSold30d === 'number') && <> · <b className="text-gray-700">{g.rows.reduce((n, r) => n + (r.unitsSold30d || 0), 0).toLocaleString()}</b> {t('in 30 days', '近30天')}</>}
                     </p>
+                    {g.rows.some(r => typeof r.daysLive === 'number' && r.daysLive < 90) && (
+                      <p className="text-xs text-sky-700">
+                        {t(`New: on sale ${Math.max(...g.rows.map(r => r.daysLive ?? 0))} days, so the pace is worked out over those days, not a full 90.`, `新品：上架 ${Math.max(...g.rows.map(r => r.daysLive ?? 0))} 天，销售速度按实际上架天数计算。`)}
+                      </p>
+                    )}
                     {g.rows.some(r => r.bundle90) && (
                       <p className="text-xs text-gray-500">
                         {t('Includes', '其中包含')} <b className="text-gray-700">{g.rows.reduce((n, r) => n + (r.bundle90 || 0), 0).toLocaleString()}</b> {t('sold inside Strings Hoodies and bundles (90 days), which Shopify’s product page does not count.', '件通过卫衣套装和组合售出（近90天），Shopify 产品页不包含这部分。')}

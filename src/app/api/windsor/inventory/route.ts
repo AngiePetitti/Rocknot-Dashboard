@@ -31,6 +31,7 @@ export interface InventoryItem {
   unitPrice: number;   // current listing price per unit (retail value / units)
   unitsSold30d: number | null; // last-30-day units (null = the 30-day query failed)
   imageUrl: string;    // product photo from the Shopify catalog ('' = none)
+  daysLive?: number;   // days since the product went on sale (board only; missing = unknown)
 }
 
 // Hidden "bag only" listings hold the TRUE physical bag stock (the public
@@ -171,6 +172,40 @@ async function fetchVariantPrices(): Promise<{ byKey: Map<string, number>; byPro
   return { byKey, byProduct, qtyByKey };
 }
 
+// Days each product has been on sale (published, else created), by normalized
+// title. A product launched 8 weeks ago has only 8 weeks of sales inside the
+// "90-day" total, so the board divides by the days it has really been selling.
+async function fetchDaysLive(): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const run = async (fields: string) => {
+    let cursor: string | null = null;
+    for (let page = 0; page < 20; page++) {
+      const res: Response = await fetch(`https://${DOMAIN}/admin/api/2026-04/graphql.json`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': await shopifyToken() },
+        body: JSON.stringify({ query: `query($cursor: String) { products(first: 250, after: $cursor) { nodes { title ${fields} } pageInfo { hasNextPage endCursor } } }`, variables: { cursor } }),
+        cache: 'no-store',
+      });
+      const json = await res.json();
+      const conn = json?.data?.products;
+      if (!conn) return false;
+      for (const n of conn.nodes || []) {
+        const at = Date.parse(n.publishedAt || n.createdAt || '');
+        if (!Number.isFinite(at)) continue;
+        const days = Math.floor((Date.now() - at) / 86400000);
+        const k = priceNorm(n.title || '');
+        // Two products with one title: keep the older, so nothing is called new by mistake.
+        out.set(k, Math.max(out.get(k) ?? 0, days));
+      }
+      if (!conn.pageInfo?.hasNextPage) break;
+      cursor = conn.pageInfo.endCursor;
+    }
+    return true;
+  };
+  try { if (!(await run('createdAt publishedAt'))) { out.clear(); await run('createdAt'); } } catch { /* unknown: the board uses the plain 90-day pace */ }
+  return out;
+}
+
 function statusFor(stock: number, days: number | null): InventoryItem['status'] {
   if (stock <= 0) return 'out_of_stock';
   if (days === null) return 'healthy'; // no recent sales — not burning down
@@ -227,7 +262,8 @@ export async function GET() {
       return m.size ? m : null;
     }).catch(() => null);
 
-    const [{ rows, cell }, prices, sold30, images] = await Promise.all([
+    const liveDaysPromise = BOARD ? fetchDaysLive() : Promise.resolve(new Map<string, number>());
+    const [{ rows, cell }, prices, sold30, images, liveDays] = await Promise.all([
       runShopifyQL(
         `FROM inventory
          SHOW ending_inventory_units, starting_inventory_units, inventory_units_sold, sell_through_rate, ending_inventory_value, ending_inventory_retail_value
@@ -240,6 +276,7 @@ export async function GET() {
       fetchVariantPrices(),
       sold30Promise,
       BOARD ? fetchProductImages() : Promise.resolve(new Map<string, string>()),
+      liveDaysPromise,
     ]);
 
     if (rows.length === 0) {
@@ -336,6 +373,7 @@ export async function GET() {
         unitPrice: priceFor(rawProduct, variant, retailValue, currentStock),
         unitsSold30d: sold30 ? (sold30.get(`${priceNorm(rawProduct)}||${priceNorm(variant)}`) ?? 0) : null,
         imageUrl: images.get(priceNorm(rawProduct)) || '',
+        daysLive: liveDays.get(priceNorm(rawProduct)),
         _isBag,
         _isGiftCard: /gift\s*card/i.test(rawProduct),
         _isHandbag: BAG_MODE && /handbag/i.test(category),
