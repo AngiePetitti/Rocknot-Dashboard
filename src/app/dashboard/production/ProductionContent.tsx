@@ -590,9 +590,12 @@ export default function ProductionContent({ factory = false }: { factory?: boole
       .sort((a, b) => (b.lines[0].receivedDate || '').localeCompare(a.lines[0].receivedDate || ''));
     const shipped = toRuns(reorders.filter(r => r.status === 'open' && r.stage === 'shipped' && (r.stageDate || r.orderedDate || '') >= cutoff))
       .sort((a, b) => (b.stageDate || '').localeCompare(a.stageDate || ''));
+    // Sizes taken off an order because another order already covered them. Listed, never totalled.
+    const takenOff = toRuns(reorders.filter(r => r.status === 'received' && dupe(r) && (r.receivedDate || '') >= cutoff))
+      .sort((a, b) => (b.lines[0].receivedDate || '').localeCompare(a.lines[0].receivedDate || ''));
     const units = (list: typeof received) => list.reduce((n, r) => n + r.units, 0);
     const cost = (list: typeof received) => list.reduce((n, r) => n + (Number(r.shipCost) || 0), 0);
-    return { received, shipped, receivedUnits: units(received), shippedUnits: units(shipped), cost: cost(received) + cost(shipped) };
+    return { received, shipped, takenOff, receivedUnits: units(received), shippedUnits: units(shipped), cost: cost(received) + cost(shipped) };
   }, [reorders, historyDays]);
 
   const factoryUrl = factoryPath && typeof window !== 'undefined' ? `${window.location.origin}${factoryPath}` : '';
@@ -838,10 +841,10 @@ export default function ProductionContent({ factory = false }: { factory?: boole
               ))}
             </div>
           </div>
-          {([['received', t('Received', '已收货'), history.received], ['shipped', t('Shipped, on the way', '已发货，在途'), history.shipped]] as const).map(([kind, title, list]) => (
+          {([['received', t('Received', '已收货'), history.received], ['shipped', t('Shipped, on the way', '已发货，在途'), history.shipped], ['takenOff', t('Taken off as already made (not counted in the totals)', '已移除：已在其他订单中生产（不计入合计）'), history.takenOff]] as const).map(([kind, title, list]) => (
             <div key={kind} className="mb-4">
               <h3 className="text-sm font-bold text-gray-800 mb-1.5">{title} <span className="font-normal text-gray-500">({list.length})</span></h3>
-              {list.length === 0 && <p className="text-sm text-gray-500 bg-white border border-gray-100 rounded-lg px-3 py-3">{kind === 'received' ? t(`Nothing was marked received in the last ${historyDays} days.`, `近${historyDays}天没有已收货的订单。`) : t(`Nothing shipped in the last ${historyDays} days is still on the way.`, `近${historyDays}天没有在途的发货。`)}</p>}
+              {list.length === 0 && <p className="text-sm text-gray-500 bg-white border border-gray-100 rounded-lg px-3 py-3">{kind === 'received' ? t(`Nothing was marked received in the last ${historyDays} days.`, `近${historyDays}天没有已收货的订单。`) : kind === 'takenOff' ? t(`No sizes were taken off as already made in the last ${historyDays} days.`, `近${historyDays}天没有因已生产而移除的规格。`) : t(`Nothing shipped in the last ${historyDays} days is still on the way.`, `近${historyDays}天没有在途的发货。`)}</p>}
               <div className="flex flex-col gap-1.5">
                 {list.map(run => {
                   const img = imageFor(run.product);
@@ -858,11 +861,14 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                       </div>
                       <span className="font-bold text-gray-900 tabular-nums whitespace-nowrap">{run.units.toLocaleString()} {t('units', '件')}</span>
                       <span className="text-xs text-gray-600 w-full sm:w-auto">
-                        {kind === 'received' ? <>{t('Received', '已收货')} <b>{dt(run.lines[0].receivedDate)}</b></> : <>{t('Shipped', '发货')} <b>{dt(run.stageDate)}</b>{run.eta ? <> · {t('arrives', '预计到货')} <b>{dt(run.eta)}</b></> : null}</>}
+                        {kind === 'received' ? <>{t('Received', '已收货')} <b>{dt(run.lines[0].receivedDate)}</b></> : kind === 'takenOff' ? <>{t('Taken off', '移除于')} <b>{dt(run.lines[0].receivedDate)}</b></> : <>{t('Shipped', '发货')} <b>{dt(run.stageDate)}</b>{run.eta ? <> · {t('arrives', '预计到货')} <b>{dt(run.eta)}</b></> : null}</>}
                         {' · '}{t('ordered', '下单')} {dt(run.orderedDate)}
                         {method ? <> · {t(method.en, method.zh)}</> : null}
                         {run.shipCost ? <> · ${Number(run.shipCost).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</> : null}
                       </span>
+                      {kind === 'takenOff' && canPlan !== false && !factory && (
+                        <button type="button" onClick={() => updateRun(run.lines.map(l => l.id), { stage: 'ordered', shipping: '' })} className="text-xs font-semibold text-violet-700 hover:text-violet-900 underline">{t('Put back in the factory queue', '放回工厂待开工')}</button>
+                      )}
                     </div>
                   );
                 })}
