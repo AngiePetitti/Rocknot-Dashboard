@@ -15,6 +15,10 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
   const [status, setStatus] = useState<'loading' | 'ok' | 'error'>('loading');
   const [error, setError] = useState('');
   const [zoom, setZoom] = useState<{ url: string; name: string } | null>(null);
+  // Chinese is shown beside the English unless switched off; the choice is remembered on this device.
+  const [zh, setZh] = useState(true);
+  useEffect(() => { try { if (window.localStorage.getItem('factory_zh') === '0') setZh(false); } catch { /* private mode */ } }, []);
+  const toggleZh = () => setZh(v => { try { window.localStorage.setItem('factory_zh', v ? '0' : '1'); } catch { /* private mode */ } return !v; });
 
   const load = useCallback(() => {
     fetch(`/api/factory/${token}`, { cache: 'no-store' })
@@ -43,15 +47,21 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
   return (
     <main className="max-w-6xl mx-auto px-4 py-6">
       <header className="mb-5">
-        <h1 className="text-xl md:text-2xl font-bold text-gray-900">{brand} production orders <span lang="zh-CN">生产订单</span></h1>
+        <div className="flex justify-end mb-2">
+          <button type="button" onClick={toggleZh} aria-pressed={!zh}
+            className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-300 bg-white text-gray-800 hover:bg-gray-50">
+            {zh ? 'English only' : <>English + <span lang="zh-CN">中文</span></>}
+          </button>
+        </div>
+        <h1 className="text-xl md:text-2xl font-bold text-gray-900">{brand} production orders{zh && <span lang="zh-CN"> 生产订单</span>}</h1>
         <p className="text-sm text-gray-500 mt-0.5">
           {status === 'ok' ? `${runs.length} open order${runs.length === 1 ? '' : 's'} · ${units.toLocaleString()} units. ` : ''}
           Tap a photo to enlarge it. Please update each order when you start it, when the finish date changes, and when it ships.
         </p>
-        <p lang="zh-CN" className="text-sm text-gray-500 mt-0.5">
+        {zh && <p lang="zh-CN" className="text-sm text-gray-500 mt-0.5">
           {status === 'ok' ? `${runs.length} 个未完成订单 · 共 ${units.toLocaleString()} 件。` : ''}
           点击图片可放大。开始生产、完成日期有变化、以及发货时，请更新每个订单。
-        </p>
+        </p>}
       </header>
 
       {error && (
@@ -68,7 +78,7 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
       )}
       {status === 'ok' && (
         <RunStages runs={runs} show={['ordered', 'production', 'shipped']} mode="factory"
-          imageFor={p => images[clean(p)] || attachments[clean(p)]?.find(f => f.type === 'image')?.url || ''} filesFor={p => attachments[clean(p)] || []} order={queueOrder} factoryNames={factoryNames} onUpdate={update} onZoom={setZoom} brand={brand} />
+          imageFor={p => images[clean(p)] || attachments[clean(p)]?.find(f => f.type === 'image')?.url || ''} filesFor={p => attachments[clean(p)] || []} order={queueOrder} factoryNames={factoryNames} onUpdate={update} onZoom={setZoom} brand={brand} bilingual={zh} />
       )}
       <Lightbox zoom={zoom} caption={zoom ? factoryNames[clean(zoom.name)] : undefined} onClose={() => setZoom(null)} />
     </main>
