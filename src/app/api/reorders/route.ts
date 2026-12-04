@@ -45,8 +45,11 @@ export async function POST(req: NextRequest) {
       .filter(l => l.product && l.qty > 0);
     if (lines.length === 0) return NextResponse.json({ error: 'At least one line with a positive quantity is required' }, { status: 400 });
     const po = `run_${Date.now().toString(36)}`;
+    // An order placed before the board existed can be logged at the stage it is already at.
+    const at = (body as { stage?: string }).stage;
+    const stage = at === 'production' || at === 'shipped' ? at : 'ordered' as const;
     try {
-      const reorders = await addReorders(lines.map(l => ({ ...l, orderedDate, orderedBy, eta, po, stage: 'ordered' as const, approvedBy: orderedBy, stageDate: today })));
+      const reorders = await addReorders(lines.map(l => ({ ...l, orderedDate, orderedBy, eta, po, stage, approvedBy: orderedBy, stageDate: today })));
       return NextResponse.json({ ok: true, po, reorders });
     } catch (err) {
       return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
