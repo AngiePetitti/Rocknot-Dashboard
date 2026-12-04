@@ -119,11 +119,12 @@ export default function ProductionContent() {
   const [uploading, setUploading] = useState('');
   const [linkDraft, setLinkDraft] = useState('');
   useEffect(() => { fetch('/api/production/upload').then(r => r.json()).then(d => setUploadsOn(Boolean(d?.enabled))).catch(() => {}); }, []);
-  async function addFiles(list: FileList | null) {
-    if (!list || !customForm) return;
+  // Takes a plain array: the picker's own list is emptied as soon as the input is reset.
+  async function addFiles(list: File[]) {
+    if (!list.length || !customForm) return;
     setError('');
     const { upload } = await import('@vercel/blob/client');
-    for (const file of Array.from(list)) {
+    for (const file of list) {
       const type = file.type.startsWith('video/') ? 'video' as const : file.type.startsWith('image/') ? 'image' as const : null;
       if (!type) { setError(`${file.name} is not a photo or video.`); continue; }
       if (file.size > 300 * 1024 * 1024) { setError(`${file.name} is larger than 300 MB.`); continue; }
@@ -131,7 +132,7 @@ export default function ProductionContent() {
       try {
         const blob = await upload(`production/${file.name}`, file, { access: 'public', handleUploadUrl: '/api/production/upload', onUploadProgress: e => setUploading(`${file.name} ${Math.round(e.percentage)}%`) });
         setCustomForm(prev => prev ? { ...prev, files: [...prev.files, { url: blob.url, name: file.name, type }].slice(0, 12) } : prev);
-      } catch { setError(`${file.name} did not upload. Try again.`); }
+      } catch (err) { setError(`${file.name} did not upload${err instanceof Error && err.message ? `: ${err.message}` : ''}. Try again.`); }
     }
     setUploading('');
   }
@@ -850,7 +851,7 @@ export default function ProductionContent() {
                   {uploadsOn ? (
                     <label className={`text-sm font-semibold px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50 cursor-pointer ${uploading ? 'opacity-60 pointer-events-none' : ''}`}>
                       {uploading ? `${t('Uploading', '上传中')} ${uploading}` : `+ ${t('Add photos or videos', '添加图片或视频')}`}
-                      <input type="file" accept="image/*,video/*" multiple className="sr-only" disabled={!!uploading} onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
+                      <input type="file" accept="image/*,video/*" multiple className="sr-only" disabled={!!uploading} onChange={e => { const picked = Array.from(e.target.files || []); e.target.value = ''; addFiles(picked); }} />
                     </label>
                   ) : (
                     <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">{t('File upload is not switched on yet (it needs a storage setting in Vercel). Until then, paste links.', '文件上传尚未开启。目前请粘贴链接。')}</p>
@@ -860,6 +861,7 @@ export default function ProductionContent() {
                   <button type="button" onClick={addLink} disabled={!linkDraft.trim()} className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-200 text-gray-700 disabled:opacity-40">{t('Add link', '添加链接')}</button>
                 </div>
               </div>
+              {error && <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
               <div className="flex gap-2">
                 <button type="button" onClick={saveCustom} disabled={customBusy === 'form' || !!uploading} className="text-sm font-semibold px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{customBusy === 'form' ? t('Saving…', '保存中…') : t('Add to Needs ordering', '加入待下单')}</button>
                 <button type="button" onClick={() => setCustomForm(null)} className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-200 text-gray-700">{t('Cancel', '取消')}</button>
