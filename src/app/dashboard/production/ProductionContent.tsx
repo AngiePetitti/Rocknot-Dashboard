@@ -910,7 +910,9 @@ export default function ProductionContent() {
           </p>
         )}
 
-        <fieldset disabled={viewOnly} className={`min-w-0 ${viewOnly ? 'opacity-80' : ''}`}>
+        {/* View only: a click anywhere on the cards explains why nothing happens. */}
+        <div onClick={viewOnly ? () => window.alert(zh ? 'View only. Ask Angie to add your login email so you can place orders and save products for later. 仅供查看。请让 Angie 添加你的登录邮箱。' : 'You have view-only access here, so buttons on these cards do nothing. Ask Angie to add your login email (Production Board → Change who) so you can place orders and save products for later.') : undefined}>
+        <fieldset disabled={viewOnly} className={`min-w-0 ${viewOnly ? 'opacity-80 pointer-events-none' : ''}`}>
         {sections.map(sec => (
         <div key={sec.title || 'one'} className="mb-6">
         {sec.title && (
@@ -1075,6 +1077,7 @@ export default function ProductionContent() {
         </div>
         ))}
         </fieldset>
+        </div>
         {status === 'ok' && (
           <p className="text-xs text-gray-400 mt-4">
             Priority = sold out or under 15 days of stock on a length that sells at least 5 a month, or anything starred. Same run = another length of the same product with 45 days or less.
