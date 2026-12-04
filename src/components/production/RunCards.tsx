@@ -290,7 +290,7 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
   }
 
   // The factory's page is bilingual: Chinese beside (or under) every English label.
-  const zh = mode === 'factory' || !!bilingual;
+  const zh = bilingual ?? mode === 'factory';
   const t = (en: string, cn: string) => zh ? `${en} ${cn}` : en;
   const dt = (iso?: string) => zh && iso ? `${shortDate(iso)} (${zhDate(iso)})` : shortDate(iso);
 
@@ -525,7 +525,7 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
 
                     {mode === 'factory' && (
                       <div className="mt-2 text-xs">
-                        <button type="button" onClick={() => setPrinting([run])} className="font-semibold text-gray-500 hover:text-gray-800">{poNumber(run)} · Print 打印</button>
+                        <button type="button" onClick={() => setPrinting([run])} className="font-semibold text-gray-500 hover:text-gray-800">{poNumber(run)} · {t('Print', '打印')}</button>
                       </div>
                     )}
                     {mode === 'team' && (
