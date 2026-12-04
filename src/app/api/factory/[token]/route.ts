@@ -29,7 +29,8 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
     ]);
     let factoryNames: Record<string, string> = {};
     let attachments: Record<string, { url: string; name: string; type: string }[]> = {};
-    try { const m = metaRaw ? JSON.parse(metaRaw) : {}; factoryNames = m.factoryNames || {}; attachments = m.attachments && typeof m.attachments === 'object' ? m.attachments : {}; } catch { /* none saved */ }
+    let queueOrder: string[] = [];
+    try { const m = metaRaw ? JSON.parse(metaRaw) : {}; factoryNames = m.factoryNames || {}; attachments = m.attachments && typeof m.attachments === 'object' ? m.attachments : {}; queueOrder = Array.isArray(m.queueOrder) ? m.queueOrder : []; } catch { /* none saved */ }
     const lines = reorders
       .filter(r => r.status === 'open' && r.stage !== 'pending')
       .map(r => ({
@@ -46,7 +47,7 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
       if (factoryNames[k]) names[k] = factoryNames[k];
       if (Array.isArray(attachments[k])) files[k] = attachments[k];
     }
-    return NextResponse.json({ brand: getClient().name, lines, images: imagesOut, factoryNames: names, attachments: files });
+    return NextResponse.json({ brand: getClient().name, lines, images: imagesOut, factoryNames: names, attachments: files, queueOrder });
   } catch (err) {
     return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
   }

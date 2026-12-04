@@ -11,6 +11,7 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
   const [images, setImages] = useState<Record<string, string>>({});
   const [factoryNames, setFactoryNames] = useState<Record<string, string>>({});
   const [attachments, setAttachments] = useState<Record<string, RefFile[]>>({});
+  const [queueOrder, setQueueOrder] = useState<string[]>([]);
   const [status, setStatus] = useState<'loading' | 'ok' | 'error'>('loading');
   const [error, setError] = useState('');
   const [zoom, setZoom] = useState<{ url: string; name: string } | null>(null);
@@ -18,7 +19,7 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
   const load = useCallback(() => {
     fetch(`/api/factory/${token}`, { cache: 'no-store' })
       .then(r => r.ok ? r.json() : Promise.reject())
-      .then(d => { setLines(d.lines || []); setImages(d.images || {}); setFactoryNames(d.factoryNames || {}); setAttachments(d.attachments || {}); setStatus('ok'); })
+      .then(d => { setLines(d.lines || []); setImages(d.images || {}); setFactoryNames(d.factoryNames || {}); setAttachments(d.attachments || {}); setQueueOrder(Array.isArray(d.queueOrder) ? d.queueOrder : []); setStatus('ok'); })
       .catch(() => setStatus(s => s === 'ok' ? 'ok' : 'error'));
   }, [token]);
   useEffect(() => { load(); }, [load]);
@@ -67,7 +68,7 @@ export default function FactoryContent({ token, brand }: { token: string; brand:
       )}
       {status === 'ok' && (
         <RunStages runs={runs} show={['ordered', 'production', 'shipped']} mode="factory"
-          imageFor={p => images[clean(p)] || attachments[clean(p)]?.find(f => f.type === 'image')?.url || ''} filesFor={p => attachments[clean(p)] || []} factoryNames={factoryNames} onUpdate={update} onZoom={setZoom} brand={brand} />
+          imageFor={p => images[clean(p)] || attachments[clean(p)]?.find(f => f.type === 'image')?.url || ''} filesFor={p => attachments[clean(p)] || []} order={queueOrder} factoryNames={factoryNames} onUpdate={update} onZoom={setZoom} brand={brand} />
       )}
       <Lightbox zoom={zoom} caption={zoom ? factoryNames[clean(zoom.name)] : undefined} onClose={() => setZoom(null)} />
     </main>
