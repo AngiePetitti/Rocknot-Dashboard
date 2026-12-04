@@ -6,7 +6,7 @@ import Header from '@/src/components/Header';
 import { useClient } from '@/src/components/ClientProvider';
 import LegacyImport from './LegacyImport';
 import { LEGACY_ORDERS, matchLegacy } from '@/src/lib/legacyOrders';
-import { RunStages, Photo, Lightbox, toRuns, clean, todayPst, plusDays, shortDate, zhDate, Line, RunPatch, RefFile, RefFiles } from '@/src/components/production/RunCards';
+import { RunStages, Photo, Lightbox, toRuns, clean, todayPst, plusDays, shortDate, zhDate, Line, RunPatch, RefFile, RefFiles, SHIP_METHODS } from '@/src/components/production/RunCards';
 
 // ── Production Board ─────────────────────────────────────────────────────
 // The reorder workflow the team used to run from a Google Sheet, in four steps:
@@ -218,7 +218,8 @@ export default function ProductionContent({ factory = false }: { factory?: boole
   const [editFactory, setEditFactory] = useState<string | null>(null);
   const [factoryDraft, setFactoryDraft] = useState('');
   const [showReceived, setShowReceived] = useState(false);
-  const [tab, setTab] = useState<'need' | 'approve' | 'factory' | 'making'>('need');
+  const [tab, setTab] = useState<'need' | 'approve' | 'factory' | 'making' | 'history'>('need');
+  const [historyDays, setHistoryDays] = useState<'30' | '60' | '90' | '120'>('30');
   const [factoryPath, setFactoryPath] = useState<string | null>(null);
   // Only the people who plan production may change steps 1 and 2; everyone
   // else sees them read-only (null = not known yet).
@@ -580,6 +581,20 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     [reorders]
   );
 
+  // History: what was received, and what shipped and is still on its way, in the chosen window.
+  const history = useMemo(() => {
+    const d = new Date(); d.setDate(d.getDate() - Number(historyDays));
+    const cutoff = d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+    const dupe = (r: Reorder) => r.shipping === 'Already made on another order';
+    const received = toRuns(reorders.filter(r => r.status === 'received' && !dupe(r) && (r.receivedDate || '') >= cutoff))
+      .sort((a, b) => (b.lines[0].receivedDate || '').localeCompare(a.lines[0].receivedDate || ''));
+    const shipped = toRuns(reorders.filter(r => r.status === 'open' && r.stage === 'shipped' && (r.stageDate || r.orderedDate || '') >= cutoff))
+      .sort((a, b) => (b.stageDate || '').localeCompare(a.stageDate || ''));
+    const units = (list: typeof received) => list.reduce((n, r) => n + r.units, 0);
+    const cost = (list: typeof received) => list.reduce((n, r) => n + (Number(r.shipCost) || 0), 0);
+    return { received, shipped, receivedUnits: units(received), shippedUnits: units(shipped), cost: cost(received) + cost(shipped) };
+  }, [reorders, historyDays]);
+
   const factoryUrl = factoryPath && typeof window !== 'undefined' ? `${window.location.origin}${factoryPath}` : '';
   function copyFactoryLink() {
     try { navigator.clipboard.writeText(factoryUrl); setLinkCopied(true); setTimeout(() => setLinkCopied(false), 2000); } catch { /* clipboard blocked */ }
@@ -610,6 +625,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     { key: 'approve' as const, step: 2, label: t('To approve', '待批准'),             count: pendingRuns.length },
     { key: 'factory' as const, step: 3, label: t('Factory queue', '工厂待开工'),            count: queueCount },
     { key: 'making' as const,  step: 4, label: t('In production & shipping', '生产与发货'), count: makingCount },
+    { key: 'history' as const, step: 5, label: t('Made & received', '已生产与已收货'), count: history.received.length + history.shipped.length },
   ];
   // Orders now go straight to the factory queue. The approval step only shows
   // while requests made before that change are still waiting in it.
@@ -656,11 +672,11 @@ export default function ProductionContent({ factory = false }: { factory?: boole
         </p>
       )}
       {/* ── The four steps ── */}
-      <div role="tablist" aria-label="Production steps" className={`grid grid-cols-2 ${TABS.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-2 ${canManage ? 'mb-2' : 'mb-5'}`}>
+      <div role="tablist" aria-label="Production steps" className={`grid grid-cols-2 ${TABS.length === 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-2 ${canManage ? 'mb-2' : 'mb-5'}`}>
         {TABS.map(tb => (
           <button key={tb.key} type="button" role="tab" aria-selected={tab === tb.key} onClick={() => setTab(tb.key)}
             className={`text-left rounded-xl border px-3 py-2.5 ${tab === tb.key ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
-            <span className={`block text-xs ${tab === tb.key ? 'text-violet-200' : 'text-gray-400'}`}>{zh ? `Step ${tb.step} 第${tb.step}步` : `Step ${tb.step}`}{viewOnly && (tb.key === 'need' || tb.key === 'approve') ? ` · 🔒 ${t('view only', '仅查看')}` : ''}</span>
+            <span className={`block text-xs ${tab === tb.key ? 'text-violet-200' : 'text-gray-400'}`}>{tb.key === 'history' ? t('History', '记录') : zh ? `Step ${tb.step} 第${tb.step}步` : `Step ${tb.step}`}{viewOnly && (tb.key === 'need' || tb.key === 'approve') ? ` · 🔒 ${t('view only', '仅查看')}` : ''}</span>
             <span className="flex items-center gap-2">
               <span className="text-sm font-bold leading-tight">{tb.label}</span>
               <span className={`ml-auto text-xs font-bold rounded-full px-2 py-0.5 ${tab === tb.key ? 'bg-white text-violet-700' : tb.count > 0 && tb.key === 'approve' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-700'}`}>{tb.count}</span>
@@ -799,6 +815,61 @@ export default function ProductionContent({ factory = false }: { factory?: boole
             </div>
           )}
           <p className="text-xs text-gray-400 mt-3">{t('Marking an order Received closes it here. Stock counts still come from Shopify, so receive the shipment there as usual.', '标记“已收货”后订单在此关闭。库存数量仍来自 Shopify，请照常在 Shopify 收货。')}</p>
+        </section>
+      )}
+
+      {tab === 'history' && (
+        <section aria-label="Made and received">
+          <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex-1 min-w-[220px]">
+              <h2 className="text-base font-bold text-gray-900">{t('Made and received', '已生产与已收货')}</h2>
+              <p className="text-sm text-gray-600 mt-0.5">
+                <b className="text-gray-900">{history.receivedUnits.toLocaleString()}</b> {t(`units received in ${history.received.length} orders`, `件已收货（${history.received.length} 个订单）`)}
+                {' · '}<b className="text-gray-900">{history.shippedUnits.toLocaleString()}</b> {t(`units shipped and on the way in ${history.shipped.length} orders`, `件已发货在途（${history.shipped.length} 个订单）`)}
+                {history.cost > 0 && <>{' · '}{t('shipping cost', '运费')} <b className="text-gray-900">${history.cost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></>}
+              </p>
+            </div>
+            <div role="group" aria-label="Time window" className="flex gap-1">
+              {(['30', '60', '90', '120'] as const).map(dn => (
+                <button key={dn} type="button" aria-pressed={historyDays === dn} onClick={() => setHistoryDays(dn)}
+                  className={`text-sm font-semibold px-3 py-2 rounded-lg border ${historyDays === dn ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
+                  {t(`${dn} days`, `${dn}天`)}
+                </button>
+              ))}
+            </div>
+          </div>
+          {([['received', t('Received', '已收货'), history.received], ['shipped', t('Shipped, on the way', '已发货，在途'), history.shipped]] as const).map(([kind, title, list]) => (
+            <div key={kind} className="mb-4">
+              <h3 className="text-sm font-bold text-gray-800 mb-1.5">{title} <span className="font-normal text-gray-500">({list.length})</span></h3>
+              {list.length === 0 && <p className="text-sm text-gray-500 bg-white border border-gray-100 rounded-lg px-3 py-3">{kind === 'received' ? t(`Nothing was marked received in the last ${historyDays} days.`, `近${historyDays}天没有已收货的订单。`) : t(`Nothing shipped in the last ${historyDays} days is still on the way.`, `近${historyDays}天没有在途的发货。`)}</p>}
+              <div className="flex flex-col gap-1.5">
+                {list.map(run => {
+                  const img = imageFor(run.product);
+                  const method = SHIP_METHODS.find(m => m.key === run.shipMethod);
+                  return (
+                    <div key={run.id + kind} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 bg-white border border-gray-100 rounded-lg px-3 py-2 text-sm text-gray-700">
+                      {img
+                        // eslint-disable-next-line @next/next/no-img-element
+                        ? <img src={img} alt="" className="w-11 h-11 rounded-md object-cover border border-gray-200 shrink-0" />
+                        : <span className="w-11 h-11 rounded-md bg-gray-100 shrink-0" aria-hidden="true" />}
+                      <div className="flex-1 min-w-[180px]">
+                        <p className="font-semibold text-gray-900 break-words">{run.product}</p>
+                        <p className="text-xs text-gray-600 break-words">{run.lines.map(l => `${l.variant ? l.variant + ' ' : ''}×${l.qty.toLocaleString()}`).join(' · ')}</p>
+                      </div>
+                      <span className="font-bold text-gray-900 tabular-nums whitespace-nowrap">{run.units.toLocaleString()} {t('units', '件')}</span>
+                      <span className="text-xs text-gray-600 w-full sm:w-auto">
+                        {kind === 'received' ? <>{t('Received', '已收货')} <b>{dt(run.lines[0].receivedDate)}</b></> : <>{t('Shipped', '发货')} <b>{dt(run.stageDate)}</b>{run.eta ? <> · {t('arrives', '预计到货')} <b>{dt(run.eta)}</b></> : null}</>}
+                        {' · '}{t('ordered', '下单')} {dt(run.orderedDate)}
+                        {method ? <> · {t(method.en, method.zh)}</> : null}
+                        {run.shipCost ? <> · ${Number(run.shipCost).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</> : null}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          <p className="text-xs text-gray-400">{t('Received means the order was marked Received on this board. Shipped orders move to Received once someone marks them.', '“已收货”指订单已在此看板标记收货。已发货订单在标记收货后移入“已收货”。')}</p>
         </section>
       )}
 
