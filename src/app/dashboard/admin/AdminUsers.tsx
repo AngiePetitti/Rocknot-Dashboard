@@ -47,7 +47,7 @@ export default function AdminUsers({ currentEmail }: { currentEmail: string }) {
   const setPassword = (u: ListedUser) => {
     const pw = window.prompt(`${u.hasPassword ? 'New password' : 'Password'} for ${u.email} (at least 8 characters). They sign in with this email and password instead of Google. Leave empty to remove the password.`);
     if (pw === null) return;
-    if (pw && pw.length < 8) { setError('Password must be at least 8 characters'); return; }
+    if (pw && pw.length < 8) { window.alert('That password was not saved. It needs at least 8 characters.'); setError('Password not saved: it needs at least 8 characters'); return; }
     apply(() => fetch(`/api/admin/users/${encodeURIComponent(u.email)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) }));
   };
   // A one-time link the factory user opens to choose their own password.
@@ -101,17 +101,17 @@ export default function AdminUsers({ currentEmail }: { currentEmail: string }) {
         ) : (
           <div className="divide-y divide-gray-50">
             {users.map(u => (
-              <div key={u.email} className="flex items-center gap-3 py-2.5">
+              <div key={u.email} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
                 <div className="w-8 h-8 rounded-full bg-violet-100 text-violet-700 text-xs font-bold flex items-center justify-center shrink-0">{u.email.charAt(0).toUpperCase()}</div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-gray-800 truncate">{u.email}{u.email === currentEmail && <span className="text-gray-400 font-normal"> (you)</span>}</p>
+                  <p className="text-sm font-medium text-gray-800 break-all sm:break-normal sm:truncate">{u.email}{u.email === currentEmail && <span className="text-gray-400 font-normal"> (you)</span>}</p>
                   {u.role === 'factory' && <p className="text-[10px] text-gray-500">{u.hasPassword ? 'Signs in with email + password (no Google needed)' : 'No password yet. Set one so they can sign in without Google.'}</p>}
                   {u.locked && <p className="text-[10px] text-gray-400">{u.source === 'owner' ? 'Agency owner — permanent' : 'Permanent admin (set in env) — manage in Vercel'}</p>}
                 </div>
                 {u.locked ? (
                   <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${u.role === 'partner' || u.role === 'sales' || u.role === 'factory' ? 'bg-amber-50 text-amber-700' : 'bg-violet-50 text-violet-700'}`} title={ROLE_HELP[u.role]}>{ROLE_LABELS[u.role] || u.role}</span>
                 ) : (
-                  <>
+                  <div className="w-full sm:w-auto pl-11 sm:pl-0 flex flex-wrap items-center gap-x-4 gap-y-2">
                     <select value={u.role} disabled={busy} onChange={e => changeRole(u.email, e.target.value as Role)} className="text-xs border border-gray-200 rounded-lg px-2 py-1.5 bg-white">
                       <option value="team">Team</option>
                       <option value="partner">{ROLE_LABELS.partner}</option>
@@ -119,10 +119,10 @@ export default function AdminUsers({ currentEmail }: { currentEmail: string }) {
                       <option value="factory">{ROLE_LABELS.factory}</option>
                       <option value="admin">Admin</option>
                     </select>
-                    {u.role === 'factory' && <button onClick={() => makeSetupLink(u)} disabled={busy} className="text-xs text-violet-700 hover:text-violet-900 font-semibold whitespace-nowrap">Link to choose own password</button>}
-                    {u.role === 'factory' && <button onClick={() => setPassword(u)} disabled={busy} className="text-xs text-violet-700 hover:text-violet-900 font-semibold whitespace-nowrap">{u.hasPassword ? 'Change password' : 'Set password'}</button>}
-                    <button onClick={() => remove(u.email)} disabled={busy} className="text-xs text-red-500 hover:text-red-700 font-medium">Remove</button>
-                  </>
+                    {u.role === 'factory' && <button onClick={() => makeSetupLink(u)} disabled={busy} className="text-xs text-violet-700 hover:text-violet-900 font-semibold py-1.5">Link to choose own password</button>}
+                    {u.role === 'factory' && <button onClick={() => setPassword(u)} disabled={busy} className="text-xs text-violet-700 hover:text-violet-900 font-semibold py-1.5">{u.hasPassword ? 'Change password' : 'Set password'}</button>}
+                    <button onClick={() => remove(u.email)} disabled={busy} className="text-xs text-red-600 hover:text-red-800 font-medium py-1.5">Remove</button>
+                  </div>
                 )}
               </div>
             ))}
