@@ -242,6 +242,9 @@ interface StagesProps {
   imageFor: (product: string) => string;
   /** Reference photos / videos attached to a new arrival or sample. */
   filesFor?: (product: string) => RefFile[];
+  /** Upload photos or videos to a product's order card. Returns an error message, or '' when saved. */
+  onAddFiles?: (product: string, files: File[], progress: (note: string) => void) => Promise<string>;
+  onRemoveFile?: (product: string, index: number) => void;
   factoryNames: Record<string, string>;
   onUpdate: (ids: string[], patch: RunPatch) => void | Promise<void>;
   onRemove?: (ids: string[], name: string) => void;
@@ -255,11 +258,12 @@ interface StagesProps {
   canPlan?: boolean;
 }
 
-export function RunStages({ runs, show, mode, imageFor, filesFor, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote, bilingual, canPlan = true }: StagesProps) {
+export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, onRemoveFile, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote, bilingual, canPlan = true }: StagesProps) {
   // Which card has its "start" / "ship" form open, and the form's values.
   const [form, setForm] = useState<{ id: string; kind: 'start' | 'ship' } | null>(null);
   const [date, setDate] = useState('');
   const [note, setNote] = useState('');
+  const [upNote, setUpNote] = useState<{ id: string; text: string; bad?: boolean } | null>(null);
   const [method, setMethod] = useState('');
   const [cost, setCost] = useState('');
   const [copied, setCopied] = useState<string | null>(null);
@@ -333,7 +337,24 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, factoryNames, 
                         <p className="text-xs text-gray-500 mt-1"><b className="text-gray-700">{run.units.toLocaleString()} units</b> total{zh && <span lang="zh-CN"> · 共 {run.units.toLocaleString()} 件</span>}</p>
                       </div>
                     </div>
-                    {filesFor && <RefFiles files={filesFor(run.product)} onZoom={onZoom} label={t('Reference photos and videos', '参考图片和视频')} />}
+                    {filesFor && <RefFiles files={filesFor(run.product)} onZoom={onZoom} label={t('Reference photos and videos', '参考图片和视频')}
+                      onRemove={onRemoveFile ? i => { if (window.confirm('Remove this photo or video from the order?')) onRemoveFile(run.product, i); } : undefined} />}
+                    {onAddFiles && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <label className={`text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-dashed border-gray-300 text-gray-600 hover:bg-gray-50 cursor-pointer focus-within:ring-2 focus-within:ring-violet-500 ${upNote?.id === run.id && !upNote.bad ? 'opacity-60 pointer-events-none' : ''}`}>
+                          + {t('Add photo or video', '添加图片或视频')}
+                          <input type="file" accept="image/*,video/*" multiple className="sr-only"
+                            onChange={async e => {
+                              const picked = Array.from(e.target.files || []); e.target.value = '';
+                              if (!picked.length) return;
+                              setUpNote({ id: run.id, text: 'Uploading…' });
+                              const err = await onAddFiles(run.product, picked, text => setUpNote({ id: run.id, text }));
+                              setUpNote(err ? { id: run.id, text: err, bad: true } : null);
+                            }} />
+                        </label>
+                        {upNote?.id === run.id && <span role="status" className={`text-xs ${upNote.bad ? 'text-red-700 font-semibold' : 'text-gray-600'}`}>{upNote.text}</span>}
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-2.5 text-xs text-gray-500">
                       {stage === 'ordered' && (
