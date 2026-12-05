@@ -9,7 +9,7 @@ const fmtK = (v: number) => (v >= 1000 ? `$${(v / 1000).toFixed(v >= 100000 ? 0 
 // Four small single-series bar charts (one axis each; value labels on every bar
 // so the numbers read on a phone). Colours: revenue violet, spend pink, MER
 // indigo, CAC green — each panel is titled, so colour never carries meaning alone.
-function Panel({ title, data, dataKey, color, fmt, goal, goalLabel, compareYoY, lowerIsBetter }: { title: string; data: MonthPoint[]; dataKey: 'revenue' | 'adSpend' | 'mer' | 'ncac' | 'flCac' | 'flMer'; color: string; fmt: (v: number) => string; goal?: number | null; goalLabel?: string; compareYoY?: boolean; lowerIsBetter?: boolean }) {
+function Panel({ title, data, dataKey, color, fmt, goal, goalLabel, compareYoY, compareLabel, lowerIsBetter }: { title: string; data: MonthPoint[]; dataKey: 'revenue' | 'adSpend' | 'mer' | 'ncac' | 'flCac' | 'flMer'; color: string; fmt: (v: number) => string; goal?: number | null; goalLabel?: string; compareYoY?: boolean; compareLabel?: string; lowerIsBetter?: boolean }) {
   const rows = data.map(d => ({ ...d, v: d[dataKey] == null ? null : Number(d[dataKey]), ly: compareYoY && d.ly && d.ly[dataKey] != null ? Number(d.ly[dataKey]) : null }));
   const hasAny = rows.some(r => r.v != null && r.v > 0);
   const hasLy = compareYoY && rows.some(r => r.ly != null && r.ly > 0);
@@ -30,7 +30,7 @@ function Panel({ title, data, dataKey, color, fmt, goal, goalLabel, compareYoY, 
                 <LabelList dataKey="v" position="top" formatter={(v: unknown) => (v == null ? '' : fmt(Number(v)))} style={{ fontSize: 10, fill: '#475569', fontWeight: 600 }} />
               </Bar>
               {hasLy && (
-                <Bar dataKey="ly" name="Last year" fill="#d1d5db" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                <Bar dataKey="ly" name={compareLabel || 'Last year'} fill="#d1d5db" radius={[4, 4, 0, 0]} isAnimationActive={false}>
                   <LabelList dataKey="ly" position="top" formatter={(v: unknown) => (v == null ? '' : fmt(Number(v)))} style={{ fontSize: 10, fill: '#6b7280', fontWeight: 600 }} />
                 </Bar>
               )}
@@ -40,9 +40,9 @@ function Panel({ title, data, dataKey, color, fmt, goal, goalLabel, compareYoY, 
       )}
       {deltas.length > 0 && (
         <p className="text-[11px] text-gray-500 mt-1 tabular-nums">
-          vs last year: {deltas.map((d, i) => {
+          vs {(compareLabel || 'Last year').toLowerCase()}: {deltas.map((d, i) => {
             const good = lowerIsBetter ? d.pct <= 0 : d.pct >= 0;
-            return <span key={d.label} title={`${d.label} last year: ${fmt(d.ly)}`}>{i > 0 ? ' · ' : ''}{d.label} <span className={`font-semibold ${good ? 'text-green-600' : 'text-red-500'}`}>{d.pct >= 0 ? '+' : ''}{d.pct.toFixed(0)}%</span> <span className="text-gray-500">({fmt(d.ly)})</span></span>;
+            return <span key={d.label} title={`${d.label} ${(compareLabel || 'Last year').toLowerCase()}: ${fmt(d.ly)}`}>{i > 0 ? ' · ' : ''}{d.label} <span className={`font-semibold ${good ? 'text-green-600' : 'text-red-500'}`}>{d.pct >= 0 ? '+' : ''}{d.pct.toFixed(0)}%</span> <span className="text-gray-500">({fmt(d.ly)})</span></span>;
           })}
         </p>
       )}
@@ -50,20 +50,20 @@ function Panel({ title, data, dataKey, color, fmt, goal, goalLabel, compareYoY, 
   );
 }
 
-export default function MonthlyHistoryChart({ data, targetMer, targetCac, targetFullyLoadedMer, showFullyLoaded, compareYoY }: { data: MonthPoint[]; targetMer?: number; targetCac?: number; targetFullyLoadedMer?: number; showFullyLoaded?: boolean; compareYoY?: boolean }) {
+export default function MonthlyHistoryChart({ data, targetMer, targetCac, targetFullyLoadedMer, showFullyLoaded, compareYoY, compareLabel }: { data: MonthPoint[]; targetMer?: number; targetCac?: number; targetFullyLoadedMer?: number; showFullyLoaded?: boolean; compareYoY?: boolean; compareLabel?: string }) {
   // Two charts per row normally; one per row when comparing, so each month
   // has room for this year's and last year's value side by side.
   return (
     <div className={`grid grid-cols-1 ${compareYoY ? '' : 'sm:grid-cols-2'} gap-x-6 gap-y-5`}>
-      <Panel title="Revenue" data={data} dataKey="revenue" color="#8b5cf6" fmt={fmtK} compareYoY={compareYoY} />
-      <Panel title="Ad spend" data={data} dataKey="adSpend" color="#f9a8d4" fmt={fmtK} compareYoY={compareYoY} lowerIsBetter />
-      <Panel title="MER" data={data} dataKey="mer" color="#818cf8" fmt={v => `${v.toFixed(2)}x`} goal={targetMer} goalLabel={targetMer ? `goal ${targetMer}x` : undefined} compareYoY={compareYoY} />
-      <Panel title="New-customer CAC" data={data} dataKey="ncac" color="#86efac" fmt={v => `$${Math.round(v)}`} goal={targetCac} goalLabel={targetCac ? `target $${targetCac}` : undefined} compareYoY={compareYoY} lowerIsBetter />
+      <Panel title="Revenue" data={data} dataKey="revenue" color="#8b5cf6" fmt={fmtK} compareYoY={compareYoY} compareLabel={compareLabel} />
+      <Panel title="Ad spend" data={data} dataKey="adSpend" color="#f9a8d4" fmt={fmtK} compareYoY={compareYoY} compareLabel={compareLabel} lowerIsBetter />
+      <Panel title="MER" data={data} dataKey="mer" color="#818cf8" fmt={v => `${v.toFixed(2)}x`} goal={targetMer} goalLabel={targetMer ? `goal ${targetMer}x` : undefined} compareYoY={compareYoY} compareLabel={compareLabel} />
+      <Panel title="New-customer CAC" data={data} dataKey="ncac" color="#86efac" fmt={v => `$${Math.round(v)}`} goal={targetCac} goalLabel={targetCac ? `target $${targetCac}` : undefined} compareYoY={compareYoY} compareLabel={compareLabel} lowerIsBetter />
       {showFullyLoaded && (
-        <Panel title="Fully loaded MER" data={data} dataKey="flMer" color="#c4b5fd" fmt={v => `${v.toFixed(2)}x`} goal={targetFullyLoadedMer ?? 1} goalLabel={targetFullyLoadedMer ? `goal ${targetFullyLoadedMer}x · sales ÷ (ads + other marketing)` : 'sales ÷ (ads + other marketing)'} compareYoY={compareYoY} />
+        <Panel title="Fully loaded MER" data={data} dataKey="flMer" color="#c4b5fd" fmt={v => `${v.toFixed(2)}x`} goal={targetFullyLoadedMer ?? 1} goalLabel={targetFullyLoadedMer ? `goal ${targetFullyLoadedMer}x · sales ÷ (ads + other marketing)` : 'sales ÷ (ads + other marketing)'} compareYoY={compareYoY} compareLabel={compareLabel} />
       )}
       {showFullyLoaded && (
-        <Panel title="Fully loaded CAC" data={data} dataKey="flCac" color="#fde68a" fmt={v => `$${Math.round(v)}`} goal={1} goalLabel="ad spend + other marketing ÷ new customers" compareYoY={compareYoY} lowerIsBetter />
+        <Panel title="Fully loaded CAC" data={data} dataKey="flCac" color="#fde68a" fmt={v => `$${Math.round(v)}`} goal={1} goalLabel="ad spend + other marketing ÷ new customers" compareYoY={compareYoY} compareLabel={compareLabel} lowerIsBetter />
       )}
     </div>
   );

@@ -30,15 +30,38 @@ export function monthsInRange(from: string, to: string): Array<{ key: string; fr
 }
 
 const shiftYear = (d: string) => `${Number(d.slice(0, 4)) - 1}${d.slice(4)}`.replace(/-02-29$/, '-02-28');
+// The same date one calendar month earlier, clamped to that month's length
+// (Mar 31 -> Feb 28/29; Dec 5 -> Nov 5).
+const shiftMonth = (d: string) => {
+  const [y, m, day] = d.split('-').map(Number);
+  const py = m === 1 ? y - 1 : y;
+  const pm = m === 1 ? 12 : m - 1;
+  const last = new Date(py, pm, 0).getDate();
+  return `${py}-${String(pm).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
+};
 
 export default function MonthlyHistory({ from, to, targetMer, targetCac, targetFullyLoadedMer, defaultYoY }: { from: string; to: string; targetMer?: number; targetCac?: number; targetFullyLoadedMer?: number; defaultYoY?: boolean }) {
   const months = useMemo(() => monthsInRange(from, to), [from, to]);
   const [rows, setRows] = useState<Record<string, MonthPoint>>({});
-  // Year over year: the same calendar month last year (same day span when
-  // the current month is partial). Off by default unless the page's compare
-  // basis is already "year"; remembered per browser once toggled.
-  const [yoy, setYoy] = useState<boolean>(() => { try { const v = localStorage.getItem('monthly_history_yoy'); return v ? v === '1' : Boolean(defaultYoY); } catch { return Boolean(defaultYoY); } });
-  const toggleYoy = () => setYoy(v => { const n = !v; try { localStorage.setItem('monthly_history_yoy', n ? '1' : '0'); } catch { /* ignore */ } return n; });
+  // Comparison: same month last YEAR, or the previous MONTH (same day span
+  // when the current month is partial). Remembered per browser.
+  type Cmp = 'off' | 'year' | 'month';
+  const [cmp, setCmp] = useState<Cmp>(() => {
+    try {
+      const v = localStorage.getItem('monthly_history_cmp');
+      if (v === 'off' || v === 'year' || v === 'month') return v;
+      const legacy = localStorage.getItem('monthly_history_yoy');
+      if (legacy) return legacy === '1' ? 'year' : 'off';
+    } catch { /* ignore */ }
+    return defaultYoY ? 'year' : 'off';
+  });
+  const setCompare = (mode: Cmp) => setCmp(prev => {
+    const n = prev === mode ? 'off' : mode;
+    try { localStorage.setItem('monthly_history_cmp', n); } catch { /* ignore */ }
+    return n;
+  });
+  const yoy = cmp !== 'off';
+  const shiftFor = cmp === 'month' ? shiftMonth : shiftYear;
   const [lyRows, setLyRows] = useState<Record<string, NonNullable<MonthPoint['ly']>>>({});
   // Last year's sheet gives one marketing total per month; other = total − that month's ad spend.
   const [lyOther, setLyOther] = useState<Record<string, { other: number; total: number }>>({});
@@ -46,7 +69,7 @@ export default function MonthlyHistory({ from, to, targetMer, targetCac, targetF
     setLyRows({}); setLyOther({});
     if (!yoy) return;
     months.forEach(mo => {
-      const f = shiftYear(mo.from), t = shiftYear(mo.to);
+      const f = shiftFor(mo.from), t = shiftFor(mo.to);
       cachedJson<{ metrics?: Record<string, number | undefined> }>(`/api/windsor?tf=custom&date_from=${f}&date_to=${t}`, d => {
         const m = d?.metrics; if (!m) return;
         const spend = m.totalAdSpend ?? 0; const newC = m.newCustomers ?? 0;
@@ -57,7 +80,7 @@ export default function MonthlyHistory({ from, to, targetMer, targetCac, targetF
         .then(d => { if (d && !d.error && d.range) setLyOther(prev => ({ ...prev, [mo.key]: { other: Number(d.range.nonAdMarketing) || 0, total: Number(d.range.priorYearTotalMarketing) || 0 } })); })
         .catch(() => {});
     });
-  }, [yoy, months]);
+  }, [cmp, months]); // eslint-disable-line react-hooks/exhaustive-deps
   const [failed, setFailed] = useState(0);
   // Other marketing per month from the budgeting sheet (admin-only endpoint;
   // when it is not available the fully loaded panel simply does not show).
@@ -111,11 +134,14 @@ export default function MonthlyHistory({ from, to, targetMer, targetCac, targetF
               {formatCurrency(totals.revenue)} revenue · {formatCurrency(totals.spend)} ad spend · MER {totals.spend > 0 ? `${(data.reduce((s, d) => s + (d.mer ?? 0) * d.adSpend, 0) / totals.spend).toFixed(2)}x` : '—'}{totals.newC > 0 ? ` · CAC $${Math.round(totals.spend / totals.newC)}` : ''}
             </p>
           )}
-          <button type="button" onClick={toggleYoy} className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border ${yoy ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'}`}>{yoy ? '✓ vs last year' : 'Compare to last year'}</button>
+          <span className="flex items-center gap-1.5">
+            <button type="button" onClick={() => setCompare('year')} className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border ${cmp === 'year' ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'}`}>{cmp === 'year' ? '✓ vs last year' : 'vs last year'}</button>
+            <button type="button" onClick={() => setCompare('month')} className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border ${cmp === 'month' ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'}`}>{cmp === 'month' ? '✓ vs last month' : 'vs last month'}</button>
+          </span>
         </div>
       </div>
-      {data.length === 0 ? <p className="text-xs text-gray-400 py-8 text-center">Loading month-by-month history…</p> : <MonthlyHistoryChart data={data} targetMer={targetMer} targetCac={targetCac} targetFullyLoadedMer={targetFullyLoadedMer} showFullyLoaded={otherOk} compareYoY={yoy} />}
-      <p className="text-[11px] text-gray-400 mt-3">Each month on the Overview&apos;s own basis: revenue is total sales, MER uses this dashboard&apos;s MER basis, new-customer CAC is ad spend ÷ Shopify first-time buyers{otherOk ? '; fully loaded MER and CAC add the month\'s other marketing from the budgeting sheet (agency, content, email/SMS, tools, photoshoots, SEO). For last year the sheet holds one marketing total per month, so other marketing is that total minus the ad spend' : ''}. The current month is month to date.{yoy ? ' Grey bars are the same calendar month last year (same days for the current month); the line under each chart shows the change.' : ''}</p>
+      {data.length === 0 ? <p className="text-xs text-gray-400 py-8 text-center">Loading month-by-month history…</p> : <MonthlyHistoryChart data={data} targetMer={targetMer} targetCac={targetCac} targetFullyLoadedMer={targetFullyLoadedMer} showFullyLoaded={otherOk} compareYoY={yoy} compareLabel={cmp === 'month' ? 'Last month' : 'Last year'} />}
+      <p className="text-[11px] text-gray-400 mt-3">Each month on the Overview&apos;s own basis: revenue is total sales, MER uses this dashboard&apos;s MER basis, new-customer CAC is ad spend ÷ Shopify first-time buyers{otherOk ? '; fully loaded MER and CAC add the month\'s other marketing from the budgeting sheet (agency, content, email/SMS, tools, photoshoots, SEO). For last year the sheet holds one marketing total per month, so other marketing is that total minus the ad spend' : ''}. The current month is month to date.{yoy ? ` Grey bars are ${cmp === 'month' ? 'the previous month (same day span for the current month)' : 'the same calendar month last year (same days for the current month)'}; the line under each chart shows the change.` : ''}</p>
     </Card>
   );
 }
