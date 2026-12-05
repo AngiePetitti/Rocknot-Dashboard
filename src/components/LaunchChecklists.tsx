@@ -49,9 +49,16 @@ export default function LaunchChecklists({ events, isAdmin }: { events: Marketin
   // Checklists are for real launches and sales ONLY. An event typed Launch
   // but channeled Email/SMS (or titled like a send) is a campaign task, not
   // a product launch — it gets no 11-item playbook.
+  // Only an event whose channels are ENTIRELY email/sms/text is a send; a
+  // launch listing email among its channels ("Email, SMS, Paid, Organic")
+  // still gets the playbook (this filter once hid every multi-channel launch).
+  const emailOnly = (e: MarketingEvent) => {
+    const tokens = (e.channel || '').toLowerCase().split(/[,/&+]+/).map(s => s.trim()).filter(Boolean);
+    return tokens.length > 0 && tokens.every(t => /^(email|sms|text|mms)$/.test(t));
+  };
   const needsChecklist = (e: MarketingEvent) =>
     (e.type === 'launch' || e.type === 'sale') &&
-    !/email|sms/i.test(e.channel || '') &&
+    !emailOnly(e) &&
     !/\b(email|sms|text)\b/i.test(e.title || '');
 
   const isTbd = (e: MarketingEvent) => {

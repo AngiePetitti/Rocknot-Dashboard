@@ -186,8 +186,17 @@ export default function OverviewContent() {
         return;
       }
       const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+      // Email/SMS SEND entries get no checklist (per Angie, Oct 2026) — but a
+      // launch that lists email AMONG its channels ("Email, SMS, Paid,
+      // Organic") is still a launch. Only an event whose channels are
+      // entirely email/sms/text is excluded; this filter once hid every
+      // multi-channel launch and killed the checklist card (Dec 2026).
+      const emailOnly = (e: { channel?: string }) => {
+        const tokens = (e.channel || '').toLowerCase().split(/[,/&+]+/).map(s => s.trim()).filter(Boolean);
+        return tokens.length > 0 && tokens.every(t => /^(email|sms|text|mms)$/.test(t));
+      };
       const inWindow = allEvents
-        .filter(e => (e.type === 'launch' || e.type === 'sale') && !/email|sms/i.test(e.channel || '') && !/\b(email|sms|text)\b/i.test(e.title || '') && !skippedIds.has(e.id))
+        .filter(e => (e.type === 'launch' || e.type === 'sale') && !emailOnly(e) && !/\b(email|sms|text)\b/i.test(e.title || '') && !skippedIds.has(e.id))
         .map(e => ({ e, days: Math.round((Date.parse(e.date) - Date.parse(today)) / 86400000) }))
         .filter(x => x.days >= -1 && x.days <= 7);
       const tbdCount = inWindow.filter(x => isTbd(x.e)).length;

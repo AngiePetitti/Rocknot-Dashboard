@@ -28,7 +28,18 @@ const DEFAULT_TEMPLATE: TemplateItem[] = [
   { label: 'Organic social content scheduled', daysBefore: 1 },
   { label: 'Influencer / UGC posts confirmed', daysBefore: 1 },
   { label: 'Last-chance email scheduled', daysBefore: 0 },
+  // Rocknot app went live Nov 2026 — every launch pushes to app users too.
+  { label: 'Shopney app push notification scheduled', daysBefore: 1 },
 ];
+
+// Items added to the playbook AFTER a team saved a custom template would
+// never appear for them; merge any default the stored template is missing
+// (matched by label) so new standard steps reach every client.
+function withNewDefaults(template: TemplateItem[]): TemplateItem[] {
+  const have = new Set(template.map(t => t.label.toLowerCase()));
+  const missing = DEFAULT_TEMPLATE.filter(d => !have.has(d.label.toLowerCase()));
+  return missing.length ? [...template, ...missing] : template;
+}
 
 async function load(): Promise<Store> {
   try {
@@ -44,7 +55,7 @@ async function loadStrict(): Promise<Store> {
   const raw = await loadDoc(DOC);
   if (raw) {
     const parsed = JSON.parse(raw) as Store;
-    if (Array.isArray(parsed.template) && parsed.template.length) return { template: parsed.template, byEvent: parsed.byEvent || {}, skipped: Array.isArray(parsed.skipped) ? parsed.skipped : [] };
+    if (Array.isArray(parsed.template) && parsed.template.length) return { template: withNewDefaults(parsed.template), byEvent: parsed.byEvent || {}, skipped: Array.isArray(parsed.skipped) ? parsed.skipped : [] };
   }
   return { template: DEFAULT_TEMPLATE, byEvent: {} };
 }
