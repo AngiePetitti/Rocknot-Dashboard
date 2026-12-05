@@ -8,6 +8,9 @@ import { useClient } from '@/src/components/ClientProvider';
 function LoginInner() {
   const params = useSearchParams();
   const client = useClient();
+  // Bilingual labels are for Rocknot's factory/production users only (per
+  // Angie, Dec 5 2026) — the other dashboards' logins stay English.
+  const zh = client.id === 'rocknot';
   const error = params.get('error');
   const callbackUrl = params.get('callbackUrl') || '/dashboard';
   const denied = error === 'AccessDenied';
@@ -88,19 +91,19 @@ function LoginInner() {
 
         {byEmail ? (
           <form onSubmit={passwordSignIn} className="mt-4 pt-4 border-t border-gray-100 text-left space-y-2.5">
-            <label className="block text-xs font-semibold text-gray-600">Email 邮箱
+            <label className="block text-xs font-semibold text-gray-600">Email{zh ? ' 邮箱' : ''}
               <input type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)}
                 className="mt-1 w-full text-sm font-normal border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-300" />
             </label>
-            <label className="block text-xs font-semibold text-gray-600">Password 密码
+            <label className="block text-xs font-semibold text-gray-600">Password{zh ? ' 密码' : ''}
               <input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)}
                 className="mt-1 w-full text-sm font-normal border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-300" />
             </label>
-            {pwError && <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">Wrong email or password. After several wrong tries, wait 15 minutes.<br />邮箱或密码错误。多次输错后请等待15分钟。</p>}
-            <button type="submit" disabled={pwBusy} className="w-full rounded-xl py-2.5 text-sm font-semibold text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-50">{pwBusy ? 'Signing in… 登录中…' : 'Sign in 登录'}</button>
+            {pwError && <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">Wrong email or password. After several wrong tries, wait 15 minutes.{zh ? <><br />邮箱或密码错误。多次输错后请等待15分钟。</> : null}</p>}
+            <button type="submit" disabled={pwBusy} className="w-full rounded-xl py-2.5 text-sm font-semibold text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-50">{pwBusy ? (zh ? 'Signing in… 登录中…' : 'Signing in…') : (zh ? 'Sign in 登录' : 'Sign in')}</button>
           </form>
         ) : (
-          <button type="button" onClick={() => setByEmail(true)} className="mt-4 text-xs font-semibold text-violet-700 hover:text-violet-900">Sign in with email and password 使用邮箱和密码登录</button>
+          <button type="button" onClick={() => setByEmail(true)} className="mt-4 text-xs font-semibold text-violet-700 hover:text-violet-900">Sign in with email and password{zh ? ' 使用邮箱和密码登录' : ''}</button>
         )}
 
         <p className="text-[11px] text-gray-400 mt-5">Access is limited to approved team members.</p>
