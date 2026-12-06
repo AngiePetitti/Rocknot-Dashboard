@@ -12,7 +12,14 @@ const STAGE_LABEL: Record<RowStage, string> = { need: 'Needs ordering', ordered:
 
 interface Edit { on?: boolean; qty?: string; stage?: RowStage; target?: string }
 
-export default function LegacyImport({ inv, onDone, skipProduction }: { inv: InvLike[]; onDone: () => void; skipProduction?: boolean }) {
+// Same line on the board and on the sheet, whatever the punctuation or the "[New]" tag.
+const lineKey = (product: string, variant: string) => `${product.replace(/^\[New[^\]]*\]\s*/, '')}|${variant}`.toLowerCase().replace(/[^a-z0-9|]/g, '');
+
+export default function LegacyImport({ inv, onDone, skipProduction, again, doneIdx, onBoard }: {
+  inv: InvLike[]; onDone: (hidden: boolean, idx: number[]) => void; skipProduction?: boolean;
+  /** Some lines were brought in before: the rest start unticked so nothing is added twice by accident. */
+  again?: boolean; doneIdx?: number[]; onBoard?: { product: string; variant: string }[];
+}) {
   const [open, setOpen] = useState(false);
   const [box, setBox] = useState('');
   const [edits, setEdits] = useState<Record<number, Edit>>({});
@@ -29,6 +36,7 @@ export default function LegacyImport({ inv, onDone, skipProduction }: { inv: Inv
   const auto = useMemo(() => LEGACY_ORDERS.map(l => l.isNew ? null : matchLegacy(l, inv)), [inv]);
   const boxUnits = Math.max(0, Math.round(Number(box) || 0));
 
+  const boardKeys = useMemo(() => new Set((onBoard || []).map(b => lineKey(b.product, b.variant))), [onBoard]);
   const rows = LEGACY_ORDERS.map((l, i) => {
     const e = edits[i] || {};
     const sheetName = `${l.family}${l.option ? ` · ${l.option}` : ''}`;
@@ -37,12 +45,12 @@ export default function LegacyImport({ inv, onDone, skipProduction }: { inv: Inv
     const known = !!target && invNames.includes(target);
     const defQty = l.boxes ? l.boxes * boxUnits : l.qty;
     const qty = e.qty !== undefined ? Math.max(0, Math.round(Number(e.qty) || 0)) : defQty;
-    const on = e.on ?? true;
+    const on = e.on ?? !again;
     // What gets written: the Shopify name when matched, otherwise the sheet's own name.
     const [prod, variant] = known ? target.split(' | ') : [l.isNew ? `[New 新品] ${l.family}` : l.family, l.option];
     const needsCheck = on && (qty <= 0 || (!l.isNew && !known) || !!l.note);
     return { i, l, sheetName, target, known, qty, on, stage: (e.stage ?? l.stage) as RowStage, product: prod, variant: variant || '', needsCheck };
-  }).filter(r => !gone.includes(r.i)).filter(r => !(skipProduction && r.l.stage !== 'ordered' && r.l.qty > 0)); // already moved into In production; box orders stay here until the box size is known
+  }).filter(r => !gone.includes(r.i) && !(doneIdx || []).includes(r.i) && !boardKeys.has(lineKey(r.product, r.variant)) && !boardKeys.has(lineKey(r.l.family, r.l.option))).filter(r => !(skipProduction && r.l.stage !== 'ordered' && r.l.qty > 0)); // already moved into In production; box orders stay here until the box size is known
   const chosen = rows.filter(r => r.on && r.qty > 0);
   const units = chosen.reduce((s, r) => s + r.qty, 0);
   const unmatched = rows.filter(r => r.on && !r.l.isNew && !r.known).length;
@@ -51,13 +59,14 @@ export default function LegacyImport({ inv, onDone, skipProduction }: { inv: Inv
   const setAll = (on: boolean) => setEdits(prev => { const next = { ...prev }; for (const r of shown) next[r.i] = { ...next[r.i], on }; return next; });
   const set = (i: number, e: Edit) => setEdits(prev => ({ ...prev, [i]: { ...prev[i], ...e } }));
 
-  async function send(body: object) {
+  async function send(body: object, idx: number[] = []) {
     setBusy(true); setError('');
     try {
       const res = await fetch('/api/production', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setError(d?.error || 'That did not save. Try again.'); return; }
-      onDone();
+      onDone('hideLegacy' in body, idx);
+      setEdits({});
     } catch { setError('That did not save. Check your connection and try again.'); }
     finally { setBusy(false); }
   }
@@ -68,15 +77,16 @@ export default function LegacyImport({ inv, onDone, skipProduction }: { inv: Inv
     const needNew = chosen.filter(r => r.stage === 'need' && !r.known);
     const skipped = chosen.filter(r => r.stage === 'need' && r.known).length;
     if (!window.confirm(`Add ${placed.length} order lines (${placed.reduce((n, r) => n + r.qty, 0).toLocaleString()} units) to the board?${needNew.length ? ` ${needNew.length} lines go to Needs ordering as new arrivals.` : ''}${skipped ? ` ${skipped} lines marked Needs ordering are already in Shopify, so they are left for Step 1 to suggest.` : ''} This can only be done once.`)) return;
-    send({ importLegacy: placed.map(r => ({ product: r.product, variant: r.variant, qty: r.qty, stage: r.stage })), needLegacy: needNew.map(r => ({ product: r.product, variant: r.variant, qty: r.qty })) });
+    send({ importLegacy: placed.map(r => ({ product: r.product, variant: r.variant, qty: r.qty, stage: r.stage })), needLegacy: needNew.map(r => ({ product: r.product, variant: r.variant, qty: r.qty })), legacyIdx: [...placed, ...needNew].map(r => r.i) }, [...placed, ...needNew].map(r => r.i));
   };
 
+  if (rows.length === 0) return null;
   if (!open) {
     return (
       <div className="mb-4 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3">
-        <p className="flex-1 min-w-[240px] text-sm text-amber-900"><b>Orders from the old Google Sheets are not on this board yet.</b> {rows.length} lines already placed with the factory are ready to check and bring in. Only you see this.</p>
+        <p className="flex-1 min-w-[240px] text-sm text-amber-900"><b>{again ? `${rows.length} lines from the old Google Sheets have not been brought in yet.` : 'Orders from the old Google Sheets are not on this board yet.'}</b> {again ? 'Open the list to carry on where you left off. Lines already on the board are not shown again, and the rest start unticked.' : `${rows.length} lines already placed with the factory are ready to check and bring in.`} Only you see this.</p>
         <button type="button" onClick={() => setOpen(true)} className="text-sm font-semibold px-3 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white">Review and bring in</button>
-        <button type="button" disabled={busy} onClick={() => { if (window.confirm('Hide this for good without bringing anything in?')) send({ hideLegacy: true }); }} className="text-xs text-amber-800 underline">Not needed</button>
+        <button type="button" disabled={busy} onClick={() => { if (window.confirm('Hide this list for good? Lines not brought in yet will not be offered again.')) send({ hideLegacy: true }); }} className="text-xs text-amber-800 underline">{again ? 'Done with this list' : 'Not needed'}</button>
       </div>
     );
   }

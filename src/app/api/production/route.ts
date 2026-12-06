@@ -59,7 +59,7 @@ function readCustom(v: unknown): CustomItem[] {
 }
 
 interface Season { until: string; note: string }
-interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[]; attachments: Record<string, RefFile[]>; /** Factory queue order, most urgent first (run ids). */ queueOrder: string[]; legacyImported: string; legacyProdImported: string; legacyPreparedImported: string }
+interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[]; attachments: Record<string, RefFile[]>; /** Factory queue order, most urgent first (run ids). */ queueOrder: string[]; legacyImported: string; /** Set when the owner hides the old-sheet list for good. */ legacyHidden: string; /** Old-sheet line numbers already brought in. */ legacyDone: number[]; legacyProdImported: string; legacyPreparedImported: string }
 
 function readSeasonal(v: unknown): Record<string, Season> {
   const out: Record<string, Season> = {};
@@ -72,7 +72,7 @@ function readSeasonal(v: unknown): Record<string, Season> {
 
 async function load(): Promise<BoardMeta> {
   const raw = await loadDoc(DOC);
-  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, queueOrder: [], legacyImported: '', legacyProdImported: '', legacyPreparedImported: '' };
+  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, queueOrder: [], legacyImported: '', legacyHidden: '', legacyDone: [], legacyProdImported: '', legacyPreparedImported: '' };
   try {
     const parsed = JSON.parse(raw) as Partial<BoardMeta>;
     return {
@@ -84,11 +84,13 @@ async function load(): Promise<BoardMeta> {
       attachments: readAttachments(parsed.attachments),
       queueOrder: Array.isArray(parsed.queueOrder) ? parsed.queueOrder.filter(p => typeof p === 'string').slice(0, 500) : [],
       legacyImported: typeof parsed.legacyImported === 'string' ? parsed.legacyImported : '',
+      legacyHidden: typeof parsed.legacyHidden === 'string' ? parsed.legacyHidden : '',
+      legacyDone: Array.isArray(parsed.legacyDone) ? parsed.legacyDone.filter((n: unknown) => Number.isInteger(n)) : [],
       legacyProdImported: typeof parsed.legacyProdImported === 'string' ? parsed.legacyProdImported : '',
       legacyPreparedImported: typeof parsed.legacyPreparedImported === 'string' ? parsed.legacyPreparedImported : '',
     };
   } catch {
-    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, queueOrder: [], legacyImported: '', legacyProdImported: '', legacyPreparedImported: '' };
+    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, queueOrder: [], legacyImported: '', legacyHidden: '', legacyDone: [], legacyProdImported: '', legacyPreparedImported: '' };
   }
 }
 
@@ -108,7 +110,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Storage not configured' }, { status: 500 });
-  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; queueOrder?: unknown; attachKey?: string; files?: unknown; needLegacy?: { product?: string; variant?: string; qty?: number }[]; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string };
+  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; queueOrder?: unknown; attachKey?: string; files?: unknown; needLegacy?: { product?: string; variant?: string; qty?: number }[]; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string; legacyIdx?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -151,7 +153,8 @@ export async function POST(req: NextRequest) {
         // The in-production orders are moved over on their own, ahead of the reviewed list.
         const part = body.legacyPart === 'production' || body.legacyPart === 'prepared' ? body.legacyPart : '';
         const done = part === 'production' ? meta.legacyProdImported : part === 'prepared' ? meta.legacyPreparedImported : '';
-        if (done || meta.legacyImported) return NextResponse.json({ error: 'The old sheets were already brought in. Nothing was added again.' }, { status: 409 });
+        // The reviewed list can be brought in a few lines at a time; each line only once.
+        if (done || (part && meta.legacyImported)) return NextResponse.json({ error: 'The old sheets were already brought in. Nothing was added again.' }, { status: 409 });
         const lines = body.importLegacy
           .map(l => ({ product: String(l.product || '').trim().slice(0, 200), variant: String(l.variant || '').trim().slice(0, 120), qty: Math.max(0, Math.round(Number(l.qty) || 0)),
             stage: (l.stage === 'production' || l.stage === 'shipped' ? l.stage : 'ordered') as 'ordered' | 'production' | 'shipped' }))
@@ -174,7 +177,12 @@ export async function POST(req: NextRequest) {
       const partDone = Array.isArray(body.importLegacy) ? body.legacyPart : '';
       if (partDone === 'production') meta.legacyProdImported = today;
       else if (partDone === 'prepared') meta.legacyPreparedImported = today;
-      else meta.legacyImported = today;
+      else if (body.hideLegacy) meta.legacyHidden = today;
+      else {
+        meta.legacyImported = today;
+        const idx = Array.isArray(body.legacyIdx) ? body.legacyIdx.filter((n: unknown) => Number.isInteger(n)) as number[] : [];
+        meta.legacyDone = Array.from(new Set([...meta.legacyDone, ...idx])).slice(0, 2000);
+      }
     } else if (typeof body.attachKey === 'string' && body.attachKey) {
       // Reference files for an order that has been placed, by product key.
       const files = readFiles(body.files);
