@@ -483,6 +483,7 @@ export async function GET() {
         // Hidden "bag only" listings rarely carry a photo — fall back to the
         // public listing of the same bag.
         imageUrl: src.find(r => r.imageUrl)?.imageUrl || bestImageFor(label, images),
+        daysLive: src.map(r => r.daysLive).find(d => typeof d === 'number'),
       };
     };
     const consume = (rows: RawItem[]) => { for (const r of rows) consumed.add(keyOf(r)); };
@@ -563,6 +564,17 @@ export async function GET() {
       if (/^ori hobo bag\s*-/i.test(title) || /^hezi (leather )?shoulder bag\s*-/i.test(title)) {
         const nss = rows.find(r => norm(r.variant) === 'no swing strap');
         if (nss) bags.push(mkBag(disp(title), nss.currentStock, sumBy(rows, r => r.unitsSold90d), nss.stockValue, nss.retailValue, gp(rows), rows));
+        consume(rows); continue;
+      }
+
+      // H) Any other handbag sold as one plain listing (no options, no "+ strap"
+      // bundle), e.g. a newly launched bag nobody has written a rule for yet.
+      // One listing with one count has nothing phantom to untangle.
+      if (rows.length === 1 && !/\+|strap/i.test(title) && (rows[0]._isHandbag || rows[0]._isPublicBag)
+        && !rows[0]._isBag && !rows[0]._isCombo && !rows[0]._isGiftCard && !rows[0]._isSale && !rows[0]._bagCovered
+        && /^(default title)?$/i.test(rows[0].variant.trim()) && (rows[0].currentStock > 0 || rows[0].unitsSold90d > 0)) {
+        const r = rows[0];
+        bags.push(mkBag(disp(title), r.currentStock, r.unitsSold90d, r.stockValue, r.retailValue, gp(rows), rows));
         consume(rows); continue;
       }
     }
