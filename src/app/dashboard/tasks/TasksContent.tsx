@@ -127,6 +127,24 @@ export default function TasksContent() {
     return name;
   }
 
+  // Rename a team member everywhere: the chip, the dropdown and their tasks.
+  async function renameTeamName(from: string) {
+    const to = (window.prompt(`Rename "${from}" to:`, from) || '').trim();
+    if (!to || to === from) return;
+    try {
+      const res = await fetch('/api/tasks/assignees', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, to }),
+      });
+      const d = await res.json();
+      if (!res.ok || d?.error) { setError(d?.error || 'Could not rename'); return; }
+      if (Array.isArray(d?.assignees)) setTeamNames(d.assignees);
+      setTasks(ts => ts.map(t => (t.assignee && t.assignee.toLowerCase() === from.toLowerCase() ? { ...t, assignee: to } : t)));
+      setFilterAssignee(to);
+    } catch { setError('Could not rename'); }
+  }
+
   const visible = useMemo(
     () => filterAssignee ? tasks.filter(t => (t.assignee || '') === filterAssignee) : tasks,
     [tasks, filterAssignee]
@@ -317,6 +335,9 @@ export default function TasksContent() {
               {a}
             </button>
           ))}
+          {filterAssignee && (
+            <button onClick={() => renameTeamName(filterAssignee)} title={`Rename ${filterAssignee} everywhere, including their tasks`} className="text-[11px] font-semibold text-violet-600 hover:text-violet-800 px-1">✎ Rename</button>
+          )}
         </div>
       )}
 
