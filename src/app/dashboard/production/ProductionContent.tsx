@@ -35,6 +35,8 @@ interface InvItem {
   imageUrl?: string;
   /** Days since the product went on sale; missing = unknown. */
   daysLive?: number;
+  /** A listing the regular lists leave out; found by search only. */
+  extra?: boolean;
 }
 // A product on sale for less than the window has all its sales packed into
 // fewer days, so the pace divides by the days it has really been selling
@@ -77,7 +79,7 @@ interface VariantRow extends InvItem {
 }
 interface Group {
   key: string; product: string; category: string; imageUrl: string;
-  rows: VariantRow[]; hasPriority: boolean; hasAddOn: boolean; urgency: number;
+  rows: VariantRow[]; extraOnly?: boolean; hasPriority: boolean; hasAddOn: boolean; urgency: number;
   daysLeft: number; // days of stock on the length closest to running out (0 = sold out; Infinity = nothing selling)
 }
 
@@ -242,10 +244,14 @@ export default function ProductionContent({ factory = false }: { factory?: boole
 
   // ── Loading ──
   useEffect(() => {
-    cachedJson<{ source?: string; items?: InvItem[]; bags?: InvItem[] }>(
+    cachedJson<{ source?: string; items?: InvItem[]; bags?: InvItem[]; extra?: InvItem[] }>(
       '/api/windsor/inventory',
       data => {
-        if (data.source === 'shopify_live') { setInv([...(data.bags || []), ...(data.items || [])]); setStatus('ok'); }
+        if (data.source === 'shopify_live') { const main = [...(data.bags || []), ...(data.items || [])];
+          // Search-only listings never double up a line that is already listed.
+          const have = new Set(main.map(i => normKey(i.product, i.variant)));
+          const more = (data.extra || []).filter(i => { const k = normKey(i.product, i.variant); if (have.has(k)) return false; have.add(k); return true; });
+          setInv([...main, ...more]); setStatus('ok'); }
         else setStatus('error');
       },
       () => setStatus('error')
@@ -292,8 +298,8 @@ export default function ProductionContent({ factory = false }: { factory?: boole
       const suggested = pace > 0 ? Math.max(0, ceil10(pace * days - stock - incoming)) : 0;
       const isPinned = pinned.has(key);
       const mover = pace >= 0.15; // about 5 a month — below that, a sold-out length is not urgent on its own
-      const priority = isPinned || (mover && (level === 'soldout' || level === 'critical') && suggested > 0);
-      const addOn = !priority && suggested > 0 && level !== 'ok' && level !== 'idle';
+      const priority = isPinned || (!i.extra && mover && (level === 'soldout' || level === 'critical') && suggested > 0);
+      const addOn = !i.extra && !priority && suggested > 0 && level !== 'ok' && level !== 'idle';
       const row: VariantRow = { ...i, key, pace, cover, level, incoming, suggested, pinned: isPinned, priority, addOn };
       const gk = clean(i.product);
       let g = byProduct.get(gk);
@@ -307,6 +313,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
       g.rows.sort((a, b) =>
         Number(b.pinned) - Number(a.pinned) || Number(b.priority) - Number(a.priority) || Number(b.addOn) - Number(a.addOn)
         || LEVEL[a.level].rank - LEVEL[b.level].rank || b.pace - a.pace);
+      g.extraOnly = g.rows.every(r => r.extra && !r.pinned);
       g.hasPriority = g.rows.some(r => r.priority);
       g.hasAddOn = g.rows.some(r => r.addOn && r.pace >= 0.15);
       // How close the product is to running out: its worst length that sells.
@@ -318,7 +325,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     return out.sort((a, b) => b.urgency - a.urgency || a.product.localeCompare(b.product));
   }, [inv, skipped, paceMode, target, incomingByKey, pinned]);
 
-  const categories = useMemo(() => Array.from(new Set(groups.map(g => g.category))).sort(), [groups]);
+  const categories = useMemo(() => Array.from(new Set(groups.filter(g => !g.extraOnly).map(g => g.category))).sort(), [groups]);
   const today = todayPst();
   // Saved for later = has a date still ahead. Due = the date has arrived.
   const isParked = (g: Group) => !!seasonal[g.key] && seasonal[g.key].until > today;
@@ -332,6 +339,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     return groups.filter(g => {
       if (category !== 'all' && g.category !== category) return false;
       if (q) return clean(g.product).includes(q) || clean(factoryNames[g.key] || '').includes(q);
+      if (g.extraOnly) return false;
       if (view === 'later') return isParked(g);
       if (isParked(g)) return false;
       if (view === 'now') return g.hasPriority || isDue(g);
@@ -1092,6 +1100,11 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                       {t('Sold, all options', '全部规格销量')}: <b className="text-gray-700">{g.rows.reduce((n, r) => n + r.unitsSold90d, 0).toLocaleString()}</b> {t('in 90 days', '近90天')}
                       {g.rows.every(r => typeof r.unitsSold30d === 'number') && <> · <b className="text-gray-700">{g.rows.reduce((n, r) => n + (r.unitsSold30d || 0), 0).toLocaleString()}</b> {t('in 30 days', '近30天')}</>}
                     </p>
+                    {g.extraOnly && (
+                      <p className="text-xs text-amber-700">
+                        {t('Found by search only. It is not on the regular lists because it has no stock and no sales in 90 days, or it is a bundle listing whose count Shopify shares with another product. You can still order it.', '仅通过搜索显示：近90天无库存无销量，或为与其他产品共用库存的组合商品，仍可下单。')}
+                      </p>
+                    )}
                     {g.rows.some(r => typeof r.daysLive === 'number' && r.daysLive < 90) && (
                       <p className="text-xs text-sky-700">
                         {t(`New: on sale ${Math.max(...g.rows.map(r => r.daysLive ?? 0))} days, so the pace is worked out over those days, not a full 90.`, `新品：上架 ${Math.max(...g.rows.map(r => r.daysLive ?? 0))} 天，销售速度按实际上架天数计算。`)}
