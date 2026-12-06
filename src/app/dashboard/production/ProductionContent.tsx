@@ -144,6 +144,8 @@ export default function ProductionContent({ factory = false }: { factory?: boole
   const [placed, setPlaced] = useState<{ name: string; tab: 'factory' | 'making' } | null>(null);
   // '' = the old sheets' orders have not been brought in yet (owner-only banner).
   const [legacyImported, setLegacyImported] = useState<string | null>(null);
+  const [legacyHidden, setLegacyHidden] = useState<string | null>(null);
+  const [legacyDone, setLegacyDone] = useState<number[]>([]);
   // The old sheets' in-production orders are moved into In production on their
   // own, once, the first time the owner opens the board (no review needed).
   const [legacyParts, setLegacyParts] = useState<{ production: boolean; prepared: boolean } | null>(null);
@@ -269,7 +271,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
   useEffect(() => {
     loadReorders();
     fetch('/api/production', { cache: 'no-store' }).then(r => r.json())
-      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.queueOrder)) setQueueOrder(d.queueOrder); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom); if (d?.configured) { setLegacyImported(typeof d.legacyImported === 'string' ? d.legacyImported : ''); setLegacyParts({ production: !!d.legacyProdImported, prepared: !!d.legacyPreparedImported }); } if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
+      .then(d => { if (d?.factoryNames) setFactoryNames(d.factoryNames); if (Array.isArray(d?.queueOrder)) setQueueOrder(d.queueOrder); if (Array.isArray(d?.pinned)) setPinned(new Set(d.pinned)); if (d?.seasonal && typeof d.seasonal === 'object') setSeasonal(d.seasonal); if (d?.factoryPath) setFactoryPath(d.factoryPath); if (Array.isArray(d?.custom)) setCustom(d.custom); if (d?.configured) { setLegacyImported(typeof d.legacyImported === 'string' ? d.legacyImported : ''); setLegacyHidden(typeof d.legacyHidden === 'string' ? d.legacyHidden : ''); setLegacyDone(Array.isArray(d.legacyDone) ? d.legacyDone : []); setLegacyParts({ production: !!d.legacyProdImported, prepared: !!d.legacyPreparedImported }); } if (d?.attachments && typeof d.attachments === 'object') setAttachments(d.attachments);
         const plan = d?.canPlan !== false; setCanPlan(plan); setCanManage(Boolean(d?.canManage)); setPlanners(Array.isArray(d?.planners) ? d.planners : []); })
       .catch(() => {});
     fetch('/api/discontinued', { cache: 'no-store' }).then(r => r.json())
@@ -701,8 +703,11 @@ export default function ProductionContent({ factory = false }: { factory?: boole
         </div>
       )}
 
-      {canManage && legacyImported === '' && status === 'ok' && (
-        <LegacyImport inv={inv} skipProduction={!!legacyParts?.production && !!legacyParts?.prepared} onDone={() => { setLegacyImported(todayPst()); loadReorders(); fetch('/api/production', { cache: 'no-store' }).then(r => r.json()).then(d => { if (Array.isArray(d?.custom)) setCustom(d.custom); }).catch(() => {}); }} />
+      {canManage && legacyHidden === '' && legacyImported !== null && status === 'ok' && (
+        <LegacyImport inv={inv} skipProduction={!!legacyParts?.production && !!legacyParts?.prepared}
+          again={legacyImported !== ''} doneIdx={legacyDone}
+          onBoard={[...reorders.filter(r => (r.po || '').startsWith('oldsheet_')).map(r => ({ product: r.product, variant: r.variant })), ...custom.filter(c => c.addedBy === 'old sheet').flatMap(c => c.lines.map(l => ({ product: c.name, variant: l.option })))]}
+          onDone={(hidden, idx) => { if (hidden) setLegacyHidden(todayPst()); else { setLegacyImported(todayPst()); setLegacyDone(prev => [...prev, ...idx]); } loadReorders(); fetch('/api/production', { cache: 'no-store' }).then(r => r.json()).then(d => { if (Array.isArray(d?.custom)) setCustom(d.custom); }).catch(() => {}); }} />
       )}
       {legacyProdNote && (
         <p role="status" className="mb-4 bg-green-50 border border-green-200 rounded-xl px-4 py-2.5 text-sm text-green-900 flex items-start gap-2">
