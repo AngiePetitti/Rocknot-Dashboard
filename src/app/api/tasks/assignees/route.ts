@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getServerSession } from 'next-auth';
+import { authOptions, authConfigured } from '@/src/lib/auth';
 import { getKV, getKVStrict, setKV } from '@/src/lib/chatStore';
+import { loadDoc, saveDoc } from '@/src/lib/docStore';
 import { getClient } from '@/src/lib/client';
 
 export const dynamic = 'force-dynamic';
@@ -69,6 +72,51 @@ export async function POST(req: NextRequest) {
     removed = stillRemoved;
   }
   return NextResponse.json({ ok: true, assignees: merge(saved, removed) });
+}
+
+// PATCH { from, to } → rename a team member: the chip, the dropdown and every
+// task assigned to the old name (case-insensitive). Signed-in users only.
+export async function PATCH(req: NextRequest) {
+  if (authConfigured()) {
+    const session = await getServerSession(authOptions);
+    if (!session?.user) return NextResponse.json({ error: 'Sign in to rename team members' }, { status: 401 });
+  }
+  const body = await req.json().catch(() => ({}));
+  const from = String(body.from || '').slice(0, 60).trim();
+  const to = String(body.to || '').slice(0, 60).trim();
+  if (!from || !to) return NextResponse.json({ error: 'from and to required' }, { status: 400 });
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  let saved: string[], removed: string[];
+  try {
+    [saved, removed] = await Promise.all([
+      readList('task_assignees', true),
+      readList('task_assignees_removed', true),
+    ]);
+  } catch {
+    return NextResponse.json({ error: 'Storage is busy — try again in a moment' }, { status: 503 });
+  }
+  // The list: drop the old name, add the new one; a baked-in default being
+  // renamed is remembered as removed so it does not come back.
+  let list = saved.filter(n => !same(n, from));
+  if (!list.some(n => same(n, to))) list.push(to);
+  list.sort((a, b) => a.localeCompare(b));
+  await setKV('task_assignees', JSON.stringify(list));
+  let nextRemoved = removed.filter(n => !same(n, to));
+  if (defaults().some(n => same(n, from)) && !nextRemoved.some(n => same(n, from))) nextRemoved = [...nextRemoved, from];
+  if (nextRemoved.length !== removed.length || nextRemoved.some((n, i) => n !== removed[i])) await setKV('task_assignees_removed', JSON.stringify(nextRemoved));
+  // Every task that pointed at the old name follows it.
+  let renamedTasks = 0;
+  try {
+    const raw = await loadDoc('tasks');
+    const tasks = raw ? (JSON.parse(raw) as Array<{ assignee?: string; updatedAt?: string }>) : [];
+    if (Array.isArray(tasks)) {
+      for (const t of tasks) if (t.assignee && same(t.assignee, from)) { t.assignee = to; t.updatedAt = new Date().toISOString(); renamedTasks++; }
+      if (renamedTasks) await saveDoc('tasks', JSON.stringify(tasks));
+    }
+  } catch (e) {
+    return NextResponse.json({ error: `Renamed the team member but could not update tasks: ${e instanceof Error ? e.message : String(e)}`, assignees: merge(list, nextRemoved) }, { status: 500 });
+  }
+  return NextResponse.json({ ok: true, renamedTasks, assignees: merge(list, nextRemoved) });
 }
 
 export async function DELETE(req: NextRequest) {
