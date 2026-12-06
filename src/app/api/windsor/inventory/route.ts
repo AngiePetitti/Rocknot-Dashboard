@@ -32,6 +32,7 @@ export interface InventoryItem {
   unitsSold30d: number | null; // last-30-day units (null = the 30-day query failed)
   imageUrl: string;    // product photo from the Shopify catalog ('' = none)
   daysLive?: number;   // days since the product went on sale (board only; missing = unknown)
+  extra?: boolean;     // board search only: a listing the regular lists leave out
 }
 
 // Hidden "bag only" listings hold the TRUE physical bag stock (the public
@@ -126,7 +127,10 @@ async function runShopifyQL(query: string) {
 // is 0). Returns a per-variant map plus a per-product fallback, both keyed on
 // normalized titles that match the ShopifyQL product/variant titles.
 const priceNorm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
-async function fetchVariantPrices(): Promise<{ byKey: Map<string, number>; byProduct: Map<string, number>; qtyByKey: Map<string, number> }> {
+type CatalogRow = { product: string; variant: string; qty: number; price: number; category: string };
+async function fetchVariantPrices(): Promise<{ byKey: Map<string, number>; byProduct: Map<string, number>; qtyByKey: Map<string, number>; catalog: CatalogRow[] }> {
+  // Every listing that is active or in draft, for the board's search.
+  const catalog: CatalogRow[] = [];
   const byKey = new Map<string, number>();
   const byProduct = new Map<string, number>();
   // Live on-hand quantities: the ShopifyQL analytics feed lags restocks by
@@ -137,7 +141,7 @@ async function fetchVariantPrices(): Promise<{ byKey: Map<string, number>; byPro
     for (let page = 0; page < 20; page++) { // safety cap (~5000 variants)
       const query = `query($cursor: String) {
         productVariants(first: 250, after: $cursor) {
-          nodes { title price inventoryQuantity product { title } }
+          nodes { title price inventoryQuantity product { title status productType } }
           pageInfo { hasNextPage endCursor }
         }
       }`;
@@ -157,6 +161,7 @@ async function fetchVariantPrices(): Promise<{ byKey: Map<string, number>; byPro
           qtyByKey.set(vkey, (qtyByKey.get(vkey) ?? 0) + n.inventoryQuantity);
         }
         const price = Math.round(parseFloat(n.price || '0'));
+        if (product && n.product?.status !== 'ARCHIVED') catalog.push({ product, variant: n.title || '', qty: Math.max(0, n.inventoryQuantity || 0), price, category: n.product?.productType || 'Other' });
         if (price <= 0) continue;
         byKey.set(vkey, price);
         // Per-product fallback: keep the highest variant price seen.
@@ -169,7 +174,7 @@ async function fetchVariantPrices(): Promise<{ byKey: Map<string, number>; byPro
   } catch {
     // Non-fatal — fall back to retail-value-derived price.
   }
-  return { byKey, byProduct, qtyByKey };
+  return { byKey, byProduct, qtyByKey, catalog };
 }
 
 // Days each product has been on sale (published, else created), by normalized
@@ -668,8 +673,34 @@ export async function GET() {
       slowStockCount: staleRows.length,
     };
 
+    // Board search covers the whole catalog: `extra` holds every listing the
+    // lists above leave out (no stock and no sales, bundle listings, listings
+    // Shopify's sales feed did not return). They only show when searched for.
+    const extra: InventoryItem[] = [];
+    if (BOARD) {
+      const listed = new Set(items.map(i => `${priceNorm(i.product)}||${priceNorm(i.variant || 'Default Title')}`));
+      const known = new Set<string>();
+      for (const r of allRowsMapped) {
+        const k = `${priceNorm(r._rawProduct)}||${priceNorm(r.variant || 'Default Title')}`;
+        known.add(k);
+        if (r._isGiftCard || consumed.has(keyOf(r)) || listed.has(k)) continue;
+        extra.push({ ...strip(r), id: `x${extra.length}`, extra: true });
+      }
+      for (const c of prices.catalog) {
+        const k = `${priceNorm(c.product)}||${priceNorm(c.variant || 'Default Title')}`;
+        if (known.has(k) || /gift\s*card/i.test(c.product)) continue;
+        known.add(k);
+        extra.push({
+          id: `x${extra.length}`, product: c.product, variant: c.variant === 'Default Title' ? '' : c.variant, category: c.category,
+          currentStock: c.qty, unitsSold90d: 0, dailyVelocity: 0, daysRemaining: null, sellThroughRate: 0,
+          status: statusFor(c.qty, null), reorderQty: 0, stockValue: 0, retailValue: c.qty * c.price, unitPrice: c.price,
+          unitsSold30d: 0, imageUrl: images.get(priceNorm(c.product)) || '', daysLive: liveDays.get(priceNorm(c.product)), extra: true,
+        });
+      }
+    }
+
     return NextResponse.json(
-      { source: 'shopify_live', items, bags, outOfStock, critical, low, healthy, categories, finance, moveOrDiscount },
+      { source: 'shopify_live', extra, items, bags, outOfStock, critical, low, healthy, categories, finance, moveOrDiscount },
       { headers: cacheHeaders(false) }
     );
   } catch (err) {
