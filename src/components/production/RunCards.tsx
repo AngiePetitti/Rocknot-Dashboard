@@ -308,6 +308,15 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
         // The factory queue runs in the priority order the planners set.
         const ranked = stage === 'ordered' && order !== undefined;
         if (ranked) { const at = (r: Run) => { const i = order!.indexOf(r.id); return i < 0 ? 1e9 : i; }; col.sort((a, b) => at(a) - at(b)); }
+        // In the queue, a second order for a product sits right under the first, so
+        // the factory sees everything asked for that product in one place.
+        const sameCount = new Map<string, number>(); const sameUnits = new Map<string, number>();
+        if (stage === 'ordered') {
+          for (const r of col) { const k = clean(r.product); sameCount.set(k, (sameCount.get(k) || 0) + 1); sameUnits.set(k, (sameUnits.get(k) || 0) + r.units); }
+          const grouped: Run[] = []; const placed = new Set<string>();
+          for (const r of col) { if (placed.has(r.id)) continue; for (const x of col) if (clean(x.product) === clean(r.product) && !placed.has(x.id)) { grouped.push(x); placed.add(x.id); } }
+          col.splice(0, col.length, ...grouped);
+        }
         const canSort = ranked && !!onReorder && col.length > 1;
         const move = (id: string, to: number) => {
           const list = col.map(r => r.id); const from = list.indexOf(id);
@@ -358,6 +367,16 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
                         )}
                       </div>
                     )}
+                    {stage === 'ordered' && (sameCount.get(clean(run.product)) || 0) > 1 && (() => {
+                      const k = clean(run.product); const first = col.findIndex(r => clean(r.product) === k) === pos;
+                      return (
+                        <p className="mb-2 text-xs font-semibold rounded-lg px-2 py-1 bg-sky-50 border border-sky-200 text-sky-900">
+                          {first
+                            ? t(`${sameCount.get(k)} orders for this product · ${(sameUnits.get(k) || 0).toLocaleString()} units in all. More was added below.`, `此产品共有 ${sameCount.get(k)} 个订单，合计 ${(sameUnits.get(k) || 0).toLocaleString()} 件，追加订单见下方。`)
+                            : t(`Added order · ${dt(run.orderedDate)} · on top of the order above`, `追加订单 · ${dt(run.orderedDate)} · 在上方订单之外另加`)}
+                        </p>
+                      );
+                    })()}
                     <div className="flex gap-3">
                       <Photo url={img} name={run.product} size={72} onOpen={() => onZoom({ url: img, name: run.product })} />
                       <div className="min-w-0 flex-1">
