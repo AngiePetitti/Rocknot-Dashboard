@@ -9,6 +9,8 @@ import Card from '@/src/components/ui/Card';
 import MetricCard from '@/src/components/ui/MetricCard';
 import TimeframeSelector from '@/src/components/ui/TimeframeSelector';
 import { AttributionData, ReferrerRow } from '@/src/app/api/windsor/attribution/route';
+import { useClient } from '@/src/components/ClientProvider';
+import { CHANNEL_GROUP_COLORS, CHANNEL_GROUP_LABELS, type ChannelGroup, type ChannelRow } from '@/src/lib/shopifyChannels';
 import {
   PieChart,
   Pie,
@@ -38,7 +40,15 @@ const renderLabel = ({ cx = 0, cy = 0, midAngle = 0, innerRadius = 0, outerRadiu
   );
 };
 
+/** Ad-platform display name → profile platform key, to match spend to Shopify's paid channels. */
+const PLATFORM_KEY: Record<string, string> = { Meta: 'meta', Google: 'google', TikTok: 'tiktok', Snapchat: 'snapchat', Pinterest: 'pinterest' };
+
 export default function AttributionContent() {
+  const client = useClient();
+  // Shopify basis: the page leads with Shopify's one-channel-per-order split
+  // (real Direct, Klaviyo, organic social, paid vs organic) and shows the
+  // platforms' own claims as a second section instead of a remainder row.
+  const shopifyMode = client.ads.attributionBasis === 'shopify';
   const searchParams = useSearchParams();
   const tfRaw = searchParams.get('tf') || '30d';
   const tf = (tfRaw === 'custom' ? '30d' : tfRaw) as Timeframe;
@@ -50,6 +60,8 @@ export default function AttributionContent() {
   const [totalSpend, setTotalSpend] = useState<number>(0);
   const [claimedPct, setClaimedPct] = useState<number>(0);
   const [referrers, setReferrers] = useState<ReferrerRow[]>([]);
+  const [channels, setChannels] = useState<ChannelRow[]>([]);
+  const [channelBasis, setChannelBasis] = useState<'net' | 'gross_less_discounts'>('gross_less_discounts');
   const [status, setStatus] = useState<'loading' | 'ok' | 'error'>('loading');
 
   useEffect(() => {
@@ -67,6 +79,8 @@ export default function AttributionContent() {
           setTotalSpend(data.totalSpend ?? 0);
           setClaimedPct(data.claimedPct ?? 0);
           setReferrers(data.referrers || []);
+          setChannels(data.channels || []);
+          if (data.channelBasis) setChannelBasis(data.channelBasis);
           setStatus('ok');
         } else {
           setAttribution([]);
@@ -86,18 +100,49 @@ export default function AttributionContent() {
   const paidChannels = attribution.filter(a => a.spend > 0);
   const paidRevenue = paidChannels.reduce((s, a) => s + a.revenue, 0);
   const blendedROAS = totalSpend > 0 ? Math.round((paidRevenue / totalSpend) * 100) / 100 : 0;
-  const topPlatform = attribution.length
-    ? attribution.reduce((a, b) => a.revenue > b.revenue ? a : b)
+
+  // Platform rows without the "Direct / Other" remainder (Shopify mode shows
+  // Shopify's real Direct instead).
+  const platformRows = shopifyMode ? attribution.filter(a => a.platform !== 'Direct / Other') : attribution;
+  const sorted = [...platformRows].sort((a, b) => b.revenue - a.revenue);
+
+  // Shopify's split: spend and platform claims matched to each paid channel.
+  const spendByKey: Record<string, { spend: number; claimed: number; orders: number }> = {};
+  for (const a of attribution) {
+    const k = PLATFORM_KEY[a.platform];
+    if (k) spendByKey[k] = { spend: a.spend, claimed: a.revenue, orders: a.orders };
+  }
+  const channelRevenue = channels.reduce((s, c) => s + c.revenue, 0);
+  const channelOrders = channels.reduce((s, c) => s + c.orders, 0);
+  const shopifyPaid = channels.filter(c => c.platform);
+  const shopifyPaidRevenue = shopifyPaid.reduce((s, c) => s + c.revenue, 0);
+  const shopifyROAS = totalSpend > 0 ? Math.round((shopifyPaidRevenue / totalSpend) * 100) / 100 : 0;
+  const groupTotals = (['direct', 'paid_search', 'paid_social', 'organic_search', 'organic_social', 'email_sms', 'ai_search', 'shop', 'affiliate', 'other', 'unknown'] as ChannelGroup[])
+    .map(g => ({ group: g, label: CHANNEL_GROUP_LABELS[g], color: CHANNEL_GROUP_COLORS[g], revenue: channels.filter(c => c.group === g).reduce((s, c) => s + c.revenue, 0) }))
+    .filter(g => g.revenue > 0);
+  const topChannel = channels[0];
+  const basisLabel = channelBasis === 'net' ? 'net sales' : 'gross sales less discounts';
+
+  const topPlatform = platformRows.length
+    ? platformRows.reduce((a, b) => a.revenue > b.revenue ? a : b)
     : { platform: '—', revenue: 0, orders: 0, spend: 0, roas: 0, costPerOrder: 0, percentage: 0, color: '#94a3b8' };
 
-  const sorted = [...attribution].sort((a, b) => b.revenue - a.revenue);
-
-  const barData = paidChannels.map(a => ({
-    platform: a.platform.split('/')[0].trim(),
-    revenue: a.revenue,
-    spend: a.spend,
-    color: a.color,
-  }));
+  const barData = shopifyMode
+    ? platformRows.filter(a => a.spend > 0).map(a => ({
+        platform: a.platform.split('/')[0].trim(),
+        revenue: channels.filter(c => c.platform === PLATFORM_KEY[a.platform]).reduce((s, c) => s + c.revenue, 0),
+        claimed: a.revenue,
+        spend: a.spend,
+        color: a.color,
+      }))
+    : paidChannels.map(a => ({
+        platform: a.platform.split('/')[0].trim(),
+        revenue: a.revenue,
+        claimed: 0,
+        spend: a.spend,
+        color: a.color,
+      }));
+  const barName = (name: string) => name === 'spend' ? 'Ad Spend' : name === 'claimed' ? 'Platform claims' : shopifyMode ? 'Shopify revenue' : 'Revenue';
 
   return (
     <div>
@@ -113,7 +158,7 @@ export default function AttributionContent() {
         <MetricCard
           title="Total Revenue"
           value={formatCurrency(totalRevenue)}
-          subtitle="All channels combined"
+          subtitle={shopifyMode ? `Store revenue, ${basisLabel}` : 'All channels combined'}
           accentColor="#c4b5fd"
         />
         <MetricCard
@@ -122,18 +167,36 @@ export default function AttributionContent() {
           subtitle="Paid channels only"
           accentColor="#fda4af"
         />
-        <MetricCard
-          title="Blended ROAS"
-          value={blendedROAS > 0 ? `${blendedROAS}x` : '—'}
-          subtitle="Paid revenue ÷ total spend"
-          accentColor="#fde68a"
-        />
-        <MetricCard
-          title="Top Channel"
-          value={topPlatform.platform.split('/')[0].trim()}
-          subtitle={`${formatCurrency(topPlatform.revenue)} revenue`}
-          accentColor="#86efac"
-        />
+        {shopifyMode ? (
+          <MetricCard
+            title="Paid ROAS (Shopify)"
+            value={shopifyROAS > 0 ? `${shopifyROAS}x` : '—'}
+            subtitle={blendedROAS > 0 ? `Platforms claim ${blendedROAS}x` : 'Shopify-attributed paid revenue ÷ spend'}
+            accentColor="#fde68a"
+          />
+        ) : (
+          <MetricCard
+            title="Blended ROAS"
+            value={blendedROAS > 0 ? `${blendedROAS}x` : '—'}
+            subtitle="Paid revenue ÷ total spend"
+            accentColor="#fde68a"
+          />
+        )}
+        {shopifyMode ? (
+          <MetricCard
+            title="Top Channel"
+            value={topChannel ? topChannel.label : '—'}
+            subtitle={topChannel ? `${formatCurrency(topChannel.revenue)} · ${formatPercent(topChannel.percentage)} of orders' revenue` : 'Shopify, one channel per order'}
+            accentColor="#86efac"
+          />
+        ) : (
+          <MetricCard
+            title="Top Channel"
+            value={topPlatform.platform.split('/')[0].trim()}
+            subtitle={`${formatCurrency(topPlatform.revenue)} revenue`}
+            accentColor="#86efac"
+          />
+        )}
       </div>
 
       {status === 'error' && (
@@ -149,7 +212,7 @@ export default function AttributionContent() {
         </div>
       )}
 
-      {status === 'ok' && claimedPct > 100 && (
+      {status === 'ok' && !shopifyMode && claimedPct > 100 && (
         <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 mb-4 text-xs text-amber-700">
           <span>⚠</span>
           <span>
@@ -164,23 +227,25 @@ export default function AttributionContent() {
         {/* Donut */}
         <Card accentColor="#c4b5fd">
           <h2 className="text-sm font-bold text-gray-700 mb-1">Revenue by Channel</h2>
-          <p className="text-xs text-gray-400 mb-3">Total: {formatCurrency(totalRevenue)}</p>
+          <p className="text-xs text-gray-400 mb-3">
+            {shopifyMode ? `What Shopify says · one channel per order · ${formatCurrency(channelRevenue)}` : `Total: ${formatCurrency(totalRevenue)}`}
+          </p>
           <div className="relative">
             <ResponsiveContainer width="100%" height={220}>
               <PieChart>
                 <Pie
-                  data={attribution}
+                  data={shopifyMode ? groupTotals : attribution}
                   cx="50%"
                   cy="50%"
                   innerRadius={55}
                   outerRadius={90}
                   paddingAngle={2}
                   dataKey="revenue"
-                  nameKey="platform"
+                  nameKey={shopifyMode ? 'label' : 'platform'}
                   labelLine={false}
                   label={renderLabel}
                 >
-                  {attribution.map((entry, i) => (
+                  {(shopifyMode ? groupTotals : attribution).map((entry, i) => (
                     <Cell key={i} fill={entry.color} />
                   ))}
                 </Pie>
@@ -193,24 +258,31 @@ export default function AttributionContent() {
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
               <div className="text-center">
                 <p className="text-xs text-gray-400">Total</p>
-                <p className="font-bold text-base text-gray-800">{formatCurrency(totalRevenue, true)}</p>
+                <p className="font-bold text-base text-gray-800">{formatCurrency(shopifyMode ? channelRevenue : totalRevenue, true)}</p>
               </div>
             </div>
           </div>
           <div className="flex flex-wrap gap-3 mt-2 justify-center">
-            {attribution.map(a => (
-              <div key={a.platform} className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: a.color }} />
-                <span className="text-xs text-gray-600">{a.platform}</span>
-              </div>
-            ))}
+            {shopifyMode
+              ? groupTotals.map(g => (
+                <div key={g.group} className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: g.color }} />
+                  <span className="text-xs text-gray-600">{g.label}</span>
+                </div>
+              ))
+              : attribution.map(a => (
+                <div key={a.platform} className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: a.color }} />
+                  <span className="text-xs text-gray-600">{a.platform}</span>
+                </div>
+              ))}
           </div>
         </Card>
 
         {/* Spend vs Revenue grouped bar */}
         <Card accentColor="#fda4af">
           <h2 className="text-sm font-bold text-gray-700 mb-1">Spend vs Revenue — Paid Channels</h2>
-          <p className="text-xs text-gray-400 mb-3">Compare ad cost to attributed revenue</p>
+          <p className="text-xs text-gray-400 mb-3">{shopifyMode ? 'Ad cost vs what Shopify credits to each platform, and what the platform claims' : 'Compare ad cost to attributed revenue'}</p>
           {barData.length === 0 ? (
             <div className="flex items-center justify-center h-40 text-xs text-gray-400">No paid channel data</div>
           ) : (
@@ -231,12 +303,12 @@ export default function AttributionContent() {
                   width={44}
                 />
                 <Tooltip
-                  formatter={(v: unknown, name: unknown) => [formatCurrency(Number(v)), String(name) === 'spend' ? 'Ad Spend' : 'Revenue']}
+                  formatter={(v: unknown, name: unknown) => [formatCurrency(Number(v)), barName(String(name))]}
                   contentStyle={{ borderRadius: 12, border: '1px solid #f1f5f9', fontSize: 12 }}
                   cursor={{ fill: '#f8fafc' }}
                 />
                 <Legend
-                  formatter={(v) => v === 'spend' ? 'Ad Spend' : 'Revenue'}
+                  formatter={(v) => barName(String(v))}
                   wrapperStyle={{ fontSize: 11, paddingTop: 8 }}
                 />
                 <Bar dataKey="spend" radius={[4, 4, 0, 0]} fill="#fda4af" opacity={0.85} />
@@ -245,15 +317,109 @@ export default function AttributionContent() {
                     <Cell key={i} fill={entry.color} opacity={0.85} />
                   ))}
                 </Bar>
+                {shopifyMode && (
+                  <Bar dataKey="claimed" radius={[4, 4, 0, 0]}>
+                    {barData.map((entry, i) => (
+                      <Cell key={i} fill={entry.color} opacity={0.35} />
+                    ))}
+                  </Bar>
+                )}
               </BarChart>
             </ResponsiveContainer>
           )}
         </Card>
       </div>
 
+      {/* What Shopify says: one channel per order, adds up to store revenue */}
+      {shopifyMode && (
+        <Card accentColor="#96BF48" className="mb-6">
+          <h2 className="text-sm font-bold text-gray-700 mb-1">What Shopify says</h2>
+          <p className="text-xs text-gray-400 mb-3">
+            Shopify&apos;s own attribution: one channel per order (last click), {basisLabel}. Paid is split from organic, Direct is real orders with no tracked source, and nothing is counted twice. Email and SMS clicks without a tracked link land in Direct.
+          </p>
+          {channels.length === 0 ? (
+            <div className="flex items-center justify-center h-24 text-xs text-gray-400">{status === 'loading' ? 'Loading…' : 'Shopify channel data unavailable for this period.'}</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-gray-100">
+                    <th className="text-left text-xs font-semibold text-gray-400 uppercase pb-2 pr-4">Channel</th>
+                    <th className="text-right text-xs font-semibold text-gray-400 uppercase pb-2 px-3">Revenue</th>
+                    <th className="text-right text-xs font-semibold text-gray-400 uppercase pb-2 px-3">Orders</th>
+                    <th className="text-right text-xs font-semibold text-gray-400 uppercase pb-2 px-3">% Total</th>
+                    <th className="text-left text-xs font-semibold text-gray-400 uppercase pb-2 px-3">Share</th>
+                    <th className="text-right text-xs font-semibold text-gray-400 uppercase pb-2 px-3">Ad Spend</th>
+                    <th className="text-right text-xs font-semibold text-gray-400 uppercase pb-2 px-3">ROAS</th>
+                    <th className="text-right text-xs font-semibold text-gray-400 uppercase pb-2 pl-3">Cost/Order</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {channels.map(c => {
+                    const sp = c.platform ? spendByKey[c.platform] : undefined;
+                    const spend = sp?.spend ?? 0;
+                    const roas = spend > 0 ? Math.round((c.revenue / spend) * 100) / 100 : 0;
+                    const cpo = spend > 0 && c.orders > 0 ? spend / c.orders : 0;
+                    return (
+                      <tr key={c.label} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
+                        <td className="py-2.5 pr-4">
+                          <div className="flex items-center gap-2">
+                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: CHANNEL_GROUP_COLORS[c.group] }} />
+                            <span className="font-semibold text-gray-700">{c.label}</span>
+                            <span className="text-[10px] text-gray-400 uppercase tracking-wide">{CHANNEL_GROUP_LABELS[c.group]}</span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-semibold text-gray-800">{formatCurrency(c.revenue)}</td>
+                        <td className="py-2.5 px-3 text-right text-gray-600">{c.orders.toLocaleString()}</td>
+                        <td className="py-2.5 px-3 text-right text-gray-600">{formatPercent(c.percentage)}</td>
+                        <td className="py-2.5 px-3">
+                          <div className="w-20 h-2 bg-gray-100 rounded-full overflow-hidden">
+                            <div className="h-full rounded-full" style={{ width: `${Math.min(100, c.percentage)}%`, backgroundColor: CHANNEL_GROUP_COLORS[c.group] }} />
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-gray-600">{spend > 0 ? formatCurrency(spend) : <span className="text-gray-300">—</span>}</td>
+                        <td className="py-2.5 px-3 text-right">
+                          {roas > 0 ? (
+                            <span className={`font-semibold ${roas >= 3 ? 'text-emerald-600' : roas >= 1.5 ? 'text-amber-600' : 'text-red-600'}`}>{roas}x</span>
+                          ) : <span className="text-gray-300">—</span>}
+                        </td>
+                        <td className="py-2.5 pl-3 text-right text-gray-600">{cpo > 0 ? formatCurrency(cpo) : <span className="text-gray-300">—</span>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-gray-200">
+                    <td className="py-3 pr-4 font-bold text-gray-800">Total</td>
+                    <td className="py-3 px-3 text-right font-bold text-gray-800">{formatCurrency(channelRevenue)}</td>
+                    <td className="py-3 px-3 text-right font-bold text-gray-800">{channelOrders.toLocaleString()}</td>
+                    <td className="py-3 px-3 text-right font-bold text-gray-800">100%</td>
+                    <td className="py-3 px-3" />
+                    <td className="py-3 px-3 text-right font-bold text-gray-800">{formatCurrency(totalSpend)}</td>
+                    <td className="py-3 px-3 text-right font-bold text-gray-800">{shopifyROAS > 0 ? `${shopifyROAS}x` : '—'}</td>
+                    <td className="py-3 pl-3 text-right font-bold text-gray-800">
+                      {shopifyPaid.reduce((s, c) => s + c.orders, 0) > 0 ? formatCurrency(totalSpend / shopifyPaid.reduce((s, c) => s + c.orders, 0)) : '—'}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+          {channels.length > 0 && (
+            <p className="text-[11px] text-gray-400 mt-3">
+              Paid rows: {formatCurrency(shopifyPaidRevenue)} credited to ads by Shopify vs {formatCurrency(paidRevenue)} the platforms claim ({totalRevenue > 0 ? formatPercent(claimedPct) : '—'} of store revenue). Platforms count view-through and multi-day click windows, and all of them can count the same order.
+            </p>
+          )}
+        </Card>
+      )}
+
       {/* Desktop table */}
       <Card accentColor="#93c5fd" className="hidden md:block">
-        <h2 className="text-sm font-bold text-gray-700 mb-4">Platform Breakdown</h2>
+        <h2 className="text-sm font-bold text-gray-700 mb-1">{shopifyMode ? 'What the platforms say' : 'Platform Breakdown'}</h2>
+        {shopifyMode && (
+          <p className="text-xs text-gray-400 mb-3">Each platform&apos;s own reported revenue and orders, on its own attribution window. These overlap, so they do not add up to store revenue.</p>
+        )}
+        {!shopifyMode && <div className="mb-3" />}
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -305,21 +471,21 @@ export default function AttributionContent() {
             </tbody>
             <tfoot>
               <tr className="border-t-2 border-gray-200">
-                <td className="py-3 pr-4 font-bold text-gray-800">Total</td>
-                <td className="py-3 px-3 text-right font-bold text-gray-800">{formatCurrency(totalRevenue)}</td>
+                <td className="py-3 pr-4 font-bold text-gray-800">{shopifyMode ? 'Platforms combined' : 'Total'}</td>
+                <td className="py-3 px-3 text-right font-bold text-gray-800">{formatCurrency(shopifyMode ? paidRevenue : totalRevenue)}</td>
                 <td className="py-3 px-3 text-right font-bold text-gray-800">{formatCurrency(totalSpend)}</td>
                 <td className="py-3 px-3 text-right font-bold text-gray-800">
                   {blendedROAS > 0 ? `${blendedROAS}x` : '—'}
                 </td>
                 <td className="py-3 px-3 text-right font-bold text-gray-800">
-                  {attribution.reduce((s, a) => s + a.orders, 0).toLocaleString()}
+                  {platformRows.reduce((s, a) => s + a.orders, 0).toLocaleString()}
                 </td>
                 <td className="py-3 px-3 text-right font-bold text-gray-800">
-                  {attribution.reduce((s, a) => s + a.orders, 0) > 0
-                    ? formatCurrency(totalSpend / attribution.reduce((s, a) => s + a.orders, 0))
+                  {platformRows.reduce((s, a) => s + a.orders, 0) > 0
+                    ? formatCurrency(totalSpend / platformRows.reduce((s, a) => s + a.orders, 0))
                     : '—'}
                 </td>
-                <td className="py-3 px-3 text-right font-bold text-gray-800">100%</td>
+                <td className="py-3 px-3 text-right font-bold text-gray-800">{shopifyMode && totalRevenue > 0 ? `${formatPercent(claimedPct)} of store` : '100%'}</td>
                 <td className="py-3 pl-3" />
               </tr>
             </tfoot>
@@ -328,7 +494,7 @@ export default function AttributionContent() {
       </Card>
 
       {/* Shopify order referrer: mutually exclusive, adds up to store net sales */}
-      {referrers.length > 0 && (
+      {!shopifyMode && referrers.length > 0 && (
         <Card accentColor="#96BF48" className="mb-6">
           <h2 className="text-sm font-bold text-gray-700 mb-1">Where orders actually came from</h2>
           <p className="text-xs text-gray-400 mb-3">
@@ -367,7 +533,7 @@ export default function AttributionContent() {
 
       {/* Mobile cards */}
       <div className="md:hidden space-y-3">
-        <h2 className="text-sm font-bold text-gray-700 px-1">Platform Breakdown</h2>
+        <h2 className="text-sm font-bold text-gray-700 px-1">{shopifyMode ? 'What the platforms say' : 'Platform Breakdown'}</h2>
         {sorted.map(p => (
           <div key={p.platform} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
             <div className="flex items-center justify-between mb-3">
