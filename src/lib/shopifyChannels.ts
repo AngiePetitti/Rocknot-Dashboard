@@ -4,7 +4,7 @@
 // here overlaps, Direct is a real bucket (untagged / typed-in orders), and
 // paid channels are separated from organic (google_ads vs google, meta_ads
 // vs facebook / instagram, pinterest_ads vs pinterest).
-import { shopifyql, shopifyConfigured } from '@/src/lib/shopifyql';
+import { runShopifyQLRaw, shopifyConfigured, type Row } from '@/src/lib/shopifyql';
 import { storeOnlyWhere, revenueBasis, type PlatformKey } from '@/src/lib/client';
 
 export type ChannelGroup =
@@ -96,40 +96,74 @@ export function classifyChannel(raw: string): { key: string; label: string; grou
 
 const num = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 
-/**
- * One row per Shopify channel for the range, revenue on the client's basis,
- * sorted by revenue. Empty when Shopify is not configured or the query fails.
- */
-export async function fetchShopifyChannels(from: string, to: string): Promise<ChannelRow[]> {
-  if (!shopifyConfigured()) return [];
-  try {
-    const rows = await shopifyql(
-      `FROM sales SHOW orders, gross_sales, discounts, net_sales, total_sales GROUP BY marketing_channel ${storeOnlyWhere()} SINCE ${from} UNTIL ${to} ORDER BY net_sales DESC LIMIT 100`,
-      { timeoutMs: 15000 },
-    );
-    const gld = revenueBasis() === 'gross_less_discounts';
-    const byKey = new Map<string, ChannelRow>();
-    for (const r of rows) {
-      const c = classifyChannel(String(r.marketing_channel ?? ''));
-      const orders = num(r.orders);
-      const netSales = num(r.net_sales);
-      const totalSales = num(r.total_sales);
-      const revenue = gld ? num(r.gross_sales) - Math.abs(num(r.discounts)) : netSales;
-      if (orders === 0 && netSales === 0) continue;
-      const cur = byKey.get(c.label);
-      if (cur) { cur.orders += orders; cur.revenue += revenue; cur.netSales += netSales; cur.totalSales += totalSales; }
-      else byKey.set(c.label, { key: c.key, label: c.label, group: c.group, platform: c.platform, orders, revenue, netSales, totalSales, percentage: 0 });
-    }
-    const out = Array.from(byKey.values()).sort((a, b) => b.revenue - a.revenue);
-    const total = out.reduce((s, r) => s + r.revenue, 0) || 1;
-    for (const r of out) {
-      r.revenue = Math.round(r.revenue);
-      r.netSales = Math.round(r.netSales);
-      r.totalSales = Math.round(r.totalSales);
-      r.percentage = Math.round((r.revenue / total) * 1000) / 10;
-    }
-    return out;
-  } catch {
-    return [];
+/** Channel columns to try, best first: marketing_channel splits paid from organic; referring_channel is coarser. */
+export const CHANNEL_COLUMNS = ['marketing_channel', 'referring_channel'] as const;
+export type ChannelColumn = typeof CHANNEL_COLUMNS[number];
+
+export interface ChannelFetch {
+  rows: ChannelRow[];
+  /** Which Shopify column the rows came from, or null when every attempt failed. */
+  column: ChannelColumn | null;
+  /** Why each attempted column failed, for the debug route / API response. */
+  errors: Partial<Record<ChannelColumn, string>>;
+}
+
+async function queryChannelColumn(column: ChannelColumn, from: string, to: string): Promise<Row[]> {
+  const ql = `FROM sales SHOW orders, gross_sales, discounts, net_sales, total_sales GROUP BY ${column} ${storeOnlyWhere()} SINCE ${from} UNTIL ${to} ORDER BY net_sales DESC LIMIT 100`;
+  const { columns, rows, parseErrors } = await runShopifyQLRaw(ql, { timeoutMs: 15000 });
+  if (parseErrors?.length) throw new Error(parseErrors.join('; '));
+  return rows.map(r => {
+    if (!Array.isArray(r)) return r;
+    const o: Row = {};
+    columns.forEach((c, i) => { o[c.name] = r[i] ?? ''; });
+    return o;
+  });
+}
+
+function toChannelRows(rows: Row[], column: ChannelColumn): ChannelRow[] {
+  const gld = revenueBasis() === 'gross_less_discounts';
+  const byLabel = new Map<string, ChannelRow>();
+  for (const r of rows) {
+    const c = classifyChannel(String(r[column] ?? ''));
+    const orders = num(r.orders);
+    const netSales = num(r.net_sales);
+    const totalSales = num(r.total_sales);
+    const revenue = gld ? num(r.gross_sales) - Math.abs(num(r.discounts)) : netSales;
+    if (orders === 0 && netSales === 0) continue;
+    const cur = byLabel.get(c.label);
+    if (cur) { cur.orders += orders; cur.revenue += revenue; cur.netSales += netSales; cur.totalSales += totalSales; }
+    else byLabel.set(c.label, { key: c.key, label: c.label, group: c.group, platform: c.platform, orders, revenue, netSales, totalSales, percentage: 0 });
   }
+  const out = Array.from(byLabel.values()).sort((a, b) => b.revenue - a.revenue);
+  const total = out.reduce((s, r) => s + r.revenue, 0) || 1;
+  for (const r of out) {
+    r.revenue = Math.round(r.revenue);
+    r.netSales = Math.round(r.netSales);
+    r.totalSales = Math.round(r.totalSales);
+    r.percentage = Math.round((r.revenue / total) * 1000) / 10;
+  }
+  return out;
+}
+
+/**
+ * Shopify's channel split for the range, revenue on the client's basis,
+ * sorted by revenue. Tries marketing_channel first (paid split from
+ * organic), then referring_channel; reports why an attempt failed.
+ */
+export async function fetchShopifyChannelsDetailed(from: string, to: string): Promise<ChannelFetch> {
+  if (!shopifyConfigured()) return { rows: [], column: null, errors: { marketing_channel: 'Shopify not configured' } };
+  const errors: Partial<Record<ChannelColumn, string>> = {};
+  for (const column of CHANNEL_COLUMNS) {
+    try {
+      return { rows: toChannelRows(await queryChannelColumn(column, from, to), column), column, errors };
+    } catch (e) {
+      errors[column] = e instanceof Error ? e.message : String(e);
+    }
+  }
+  return { rows: [], column: null, errors };
+}
+
+/** One row per Shopify channel for the range; empty when Shopify is not configured or every query fails. */
+export async function fetchShopifyChannels(from: string, to: string): Promise<ChannelRow[]> {
+  return (await fetchShopifyChannelsDetailed(from, to)).rows;
 }

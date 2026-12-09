@@ -6,7 +6,7 @@ import { cacheHeaders } from '@/src/lib/cacheHeaders';
 import { mtdRange } from '@/src/lib/utils';
 import { shopifyql, shopifyConfigured } from '@/src/lib/shopifyql';
 import { storeOnlyWhere, usesDirectData, hasPlatform, getClient, revenueBasis } from '@/src/lib/client';
-import { fetchShopifyChannels, type ChannelRow } from '@/src/lib/shopifyChannels';
+import { fetchShopifyChannelsDetailed, type ChannelFetch } from '@/src/lib/shopifyChannels';
 import { fetchShopifyTotals } from '@/src/lib/bqOverview';
 import { fetchMetaInsights } from '@/src/lib/metaLive';
 
@@ -64,8 +64,8 @@ async function fetchShopifyReferrers(from: string, to: string): Promise<Referrer
 function wantsShopifyChannels(): boolean {
   return getClient().ads.attributionBasis === 'shopify';
 }
-async function fetchChannelsIfWanted(from: string, to: string): Promise<ChannelRow[]> {
-  return wantsShopifyChannels() ? fetchShopifyChannels(from, to) : [];
+async function fetchChannelsIfWanted(from: string, to: string): Promise<ChannelFetch> {
+  return wantsShopifyChannels() ? fetchShopifyChannelsDetailed(from, to) : { rows: [], column: null, errors: {} };
 }
 
 function addDays(dateStr: string, days: number): string {
@@ -137,7 +137,7 @@ export async function GET(request: NextRequest) {
       const grandTotal = attribution.reduce((s, a) => s + a.revenue, 0) || 1;
       for (const a of attribution) a.percentage = Math.round((a.revenue / grandTotal) * 1000) / 10;
       const claimedPct = totalRevenue > 0 ? Math.round((attributedRevenue / totalRevenue) * 1000) / 10 : 0;
-      return NextResponse.json({ source: 'direct_live', totalRevenue, totalSpend, attribution, claimedPct, referrers, channels, channelBasis: revenueBasis() }, { headers: cacheHeaders(tfRaw === 'today') });
+      return NextResponse.json({ source: 'direct_live', totalRevenue, totalSpend, attribution, claimedPct, referrers, channels: channels.rows, channelColumn: channels.column, channelsError: channels.column ? null : channels.errors, channelBasis: revenueBasis() }, { headers: cacheHeaders(tfRaw === 'today') });
     } catch (err) {
       return NextResponse.json({ source: 'error', error: String(err), attribution: [] });
     }
@@ -208,7 +208,9 @@ export async function GET(request: NextRequest) {
       claimedPct,
       referrers,
       /** Shopify's own one-channel-per-order split (clients on the Shopify attribution basis). */
-      channels,
+      channels: channels.rows,
+      channelColumn: channels.column,
+      channelsError: channels.column ? null : channels.errors,
       channelBasis: revenueBasis(),
     }, { headers: cacheHeaders(tfRaw === 'today') });
   } catch (err) {
