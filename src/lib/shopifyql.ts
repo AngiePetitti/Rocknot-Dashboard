@@ -29,8 +29,11 @@ function isRateLimited(msg: string): boolean {
   return /rate limit|throttl|too many requests/i.test(msg);
 }
 
-async function runOnce(ql: string, timeoutMs: number): Promise<ShopifyQLResult> {
-  const res = await fetch(`https://${shopifyDomain()}/admin/api/2026-04/graphql.json`, {
+/** Admin API version every ShopifyQL query runs on unless a caller asks for a newer one. */
+export const SHOPIFYQL_API_VERSION = '2026-04';
+
+async function runOnce(ql: string, timeoutMs: number, apiVersion: string = SHOPIFYQL_API_VERSION): Promise<ShopifyQLResult> {
+  const res = await fetch(`https://${shopifyDomain()}/admin/api/${apiVersion}/graphql.json`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': await shopifyToken() },
     body: JSON.stringify({
@@ -49,12 +52,12 @@ async function runOnce(ql: string, timeoutMs: number): Promise<ShopifyQLResult> 
   return { columns: q?.tableData?.columns || [], rows: q?.tableData?.rows || [], ...(parseErrors.length ? { parseErrors } : {}) };
 }
 
-async function runWithBackoff(ql: string, timeoutMs: number): Promise<ShopifyQLResult> {
+async function runWithBackoff(ql: string, timeoutMs: number, apiVersion?: string): Promise<ShopifyQLResult> {
   const waits = [2000, 5000, 10000];
   let lastErr: unknown = null;
   for (let attempt = 0; attempt <= waits.length; attempt++) {
     try {
-      return await runOnce(ql, timeoutMs);
+      return await runOnce(ql, timeoutMs, apiVersion);
     } catch (e) {
       lastErr = e;
       const msg = e instanceof Error ? e.message : String(e);
@@ -78,14 +81,15 @@ function touchesToday(ql: string): boolean {
 const inflight = new Map<string, Promise<ShopifyQLResult>>();
 
 /** Raw table result, cached + de-duplicated + rate-limit aware. */
-export async function runShopifyQLRaw(ql: string, opts: { timeoutMs?: number; ttlSeconds?: number } = {}): Promise<ShopifyQLResult> {
+export async function runShopifyQLRaw(ql: string, opts: { timeoutMs?: number; ttlSeconds?: number; apiVersion?: string } = {}): Promise<ShopifyQLResult> {
   if (!shopifyConfigured()) throw new Error('Shopify not configured — set SHOPIFY_ACCESS_TOKEN, or SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET');
-  const key = `${shopifyDomain()}|${ql}`;
+  const apiVersion = opts.apiVersion ?? SHOPIFYQL_API_VERSION;
+  const key = `${shopifyDomain()}|${apiVersion === SHOPIFYQL_API_VERSION ? '' : apiVersion + '|'}${ql}`;
   const existing = inflight.get(key);
   if (existing) return existing;
   const ttl = opts.ttlSeconds ?? (touchesToday(ql) ? 90 : 600);
   const timeoutMs = opts.timeoutMs ?? 20000;
-  const cached = unstable_cache(() => runWithBackoff(ql, timeoutMs), ['shopifyql', key], { revalidate: ttl });
+  const cached = unstable_cache(() => runWithBackoff(ql, timeoutMs, apiVersion), ['shopifyql', key], { revalidate: ttl });
   const p = cached().finally(() => inflight.delete(key));
   inflight.set(key, p);
   return p;
