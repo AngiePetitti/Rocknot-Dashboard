@@ -40,6 +40,9 @@ const renderLabel = ({ cx = 0, cy = 0, midAngle = 0, innerRadius = 0, outerRadiu
   );
 };
 
+/** Ad-platform display name → profile platform key, to match Shopify's paid channels to each platform. */
+const PLATFORM_KEY: Record<string, string> = { Meta: 'meta', Google: 'google', TikTok: 'tiktok', Snapchat: 'snapchat', Pinterest: 'pinterest' };
+
 export default function AttributionContent() {
   const client = useClient();
   // Shopify basis: the page leads with Shopify's one-channel-per-order split
@@ -59,6 +62,7 @@ export default function AttributionContent() {
   const [referrers, setReferrers] = useState<ReferrerRow[]>([]);
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [channelBasis, setChannelBasis] = useState<'net' | 'gross_less_discounts'>('gross_less_discounts');
+  const [channelColumn, setChannelColumn] = useState<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ok' | 'error'>('loading');
 
   useEffect(() => {
@@ -78,6 +82,7 @@ export default function AttributionContent() {
           setReferrers(data.referrers || []);
           setChannels(data.channels || []);
           if (data.channelBasis) setChannelBasis(data.channelBasis);
+          setChannelColumn(data.channelColumn ?? null);
           setStatus('ok');
         } else {
           setAttribution([]);
@@ -105,6 +110,16 @@ export default function AttributionContent() {
 
   const channelRevenue = channels.reduce((s, c) => s + c.revenue, 0);
   const channelOrders = channels.reduce((s, c) => s + c.orders, 0);
+  // What Shopify credits to each ad platform (only when Shopify's split
+  // separates paid from organic; the coarser fallback column cannot).
+  const showShopifyCol = shopifyMode && channelColumn === 'marketing_channel';
+  const shopifyByPlatform: Record<string, number> = {};
+  for (const c of channels) if (c.platform) shopifyByPlatform[c.platform] = (shopifyByPlatform[c.platform] || 0) + c.revenue;
+  const shopifyFor = (platform: string): number | null => {
+    const k = PLATFORM_KEY[platform];
+    return k ? (shopifyByPlatform[k] ?? 0) : null;
+  };
+  const shopifyPaidTotal = platformRows.reduce((s, a) => s + (shopifyFor(a.platform) ?? 0), 0);
   const groupTotals = (['direct', 'paid_search', 'paid_social', 'organic_search', 'organic_social', 'email_sms', 'ai_search', 'shop', 'affiliate', 'other', 'unknown'] as ChannelGroup[])
     .map(g => ({ group: g, label: CHANNEL_GROUP_LABELS[g], color: CHANNEL_GROUP_COLORS[g], revenue: channels.filter(c => c.group === g).reduce((s, c) => s + c.revenue, 0) }))
     .filter(g => g.revenue > 0);
@@ -359,7 +374,10 @@ export default function AttributionContent() {
       <Card accentColor="#93c5fd" className="hidden md:block">
         <h2 className="text-sm font-bold text-gray-700 mb-1">{shopifyMode ? 'What the platforms say' : 'Platform Breakdown'}</h2>
         {shopifyMode && (
-          <p className="text-xs text-gray-400 mb-3">Each platform&apos;s own reported revenue and orders, on its own attribution window. These overlap, so they do not add up to store revenue.</p>
+          <p className="text-xs text-gray-400 mb-3">
+            Each platform&apos;s own reported revenue and orders, on its own attribution window. These overlap, so they do not add up to store revenue.
+            {showShopifyCol && ' "Shopify revenue" is what Shopify credits to that platform, last click, one channel per order.'}
+          </p>
         )}
         {!shopifyMode && <div className="mb-3" />}
         <div className="overflow-x-auto">
@@ -368,6 +386,7 @@ export default function AttributionContent() {
               <tr className="border-b border-gray-100">
                 <th className="text-left text-xs font-semibold text-gray-400 uppercase pb-2 pr-4">Channel</th>
                 <th className="text-right text-xs font-semibold text-gray-400 uppercase pb-2 px-3">Revenue</th>
+                {showShopifyCol && <th className="text-right text-xs font-semibold text-gray-400 uppercase pb-2 px-3">Shopify Revenue</th>}
                 <th className="text-right text-xs font-semibold text-gray-400 uppercase pb-2 px-3">Ad Spend</th>
                 <th className="text-right text-xs font-semibold text-gray-400 uppercase pb-2 px-3">ROAS</th>
                 <th className="text-right text-xs font-semibold text-gray-400 uppercase pb-2 px-3">Orders</th>
@@ -386,6 +405,11 @@ export default function AttributionContent() {
                     </div>
                   </td>
                   <td className="py-3 px-3 text-right font-semibold text-gray-800">{formatCurrency(p.revenue)}</td>
+                  {showShopifyCol && (
+                    <td className="py-3 px-3 text-right text-gray-700">
+                      {shopifyFor(p.platform) != null ? formatCurrency(shopifyFor(p.platform) as number) : <span className="text-gray-300">—</span>}
+                    </td>
+                  )}
                   <td className="py-3 px-3 text-right text-gray-600">
                     {p.spend > 0 ? formatCurrency(p.spend) : <span className="text-gray-300">—</span>}
                   </td>
@@ -415,6 +439,7 @@ export default function AttributionContent() {
               <tr className="border-t-2 border-gray-200">
                 <td className="py-3 pr-4 font-bold text-gray-800">{shopifyMode ? 'Platforms combined' : 'Total'}</td>
                 <td className="py-3 px-3 text-right font-bold text-gray-800">{formatCurrency(shopifyMode ? paidRevenue : totalRevenue)}</td>
+                {showShopifyCol && <td className="py-3 px-3 text-right font-bold text-gray-800">{formatCurrency(shopifyPaidTotal)}</td>}
                 <td className="py-3 px-3 text-right font-bold text-gray-800">{formatCurrency(totalSpend)}</td>
                 <td className="py-3 px-3 text-right font-bold text-gray-800">
                   {blendedROAS > 0 ? `${blendedROAS}x` : '—'}
@@ -508,6 +533,12 @@ export default function AttributionContent() {
               </div>
             </div>
 
+            {showShopifyCol && shopifyFor(p.platform) != null && (
+              <div className="bg-[#96BF48]/10 rounded-xl p-2.5 text-center mt-2">
+                <p className="text-xs text-gray-500 mb-0.5">Shopify revenue (last click)</p>
+                <p className="font-bold text-gray-800 text-sm">{formatCurrency(shopifyFor(p.platform) as number, true)}</p>
+              </div>
+            )}
             {(p.orders > 0 || p.costPerOrder > 0) && (
               <div className="grid grid-cols-2 gap-2 text-center mt-2">
                 <div className="bg-gray-50 rounded-xl p-2.5">
