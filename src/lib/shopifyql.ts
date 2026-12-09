@@ -18,6 +18,8 @@ import { shopifyConfigured, shopifyToken } from '@/src/lib/shopifyAuth';
 export interface ShopifyQLResult {
   columns: { name: string; dataType?: string }[];
   rows: Array<Record<string, string> | string[]>;
+  /** ShopifyQL parse errors (e.g. "Column Not Found"); the query then returns no rows. */
+  parseErrors?: string[];
 }
 export type Row = Record<string, string>;
 
@@ -43,7 +45,8 @@ async function runOnce(ql: string, timeoutMs: number): Promise<ShopifyQLResult> 
   if (topErrors.length) throw new Error(topErrors.map(e => e.message).join('; ') || 'Shopify GraphQL error');
   const q = json?.data?.shopifyqlQuery;
   if (typeof q?.parseErrors === 'string' && q.parseErrors) throw new Error(q.parseErrors);
-  return { columns: q?.tableData?.columns || [], rows: q?.tableData?.rows || [] };
+  const parseErrors = Array.isArray(q?.parseErrors) ? (q.parseErrors as unknown[]).map(e => String(e)).filter(Boolean) : [];
+  return { columns: q?.tableData?.columns || [], rows: q?.tableData?.rows || [], ...(parseErrors.length ? { parseErrors } : {}) };
 }
 
 async function runWithBackoff(ql: string, timeoutMs: number): Promise<ShopifyQLResult> {
