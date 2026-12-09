@@ -148,13 +148,21 @@ export default function AttributionContent() {
       </Header>
 
       {/* Metrics */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className={`grid grid-cols-2 ${shopifyMode ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-4 mb-6`}>
         <MetricCard
           title="Total Revenue"
           value={formatCurrency(totalRevenue)}
           subtitle={shopifyMode ? `Store revenue, ${basisLabel}` : 'All channels combined'}
           accentColor="#c4b5fd"
         />
+        {shopifyMode && (
+          <MetricCard
+            title="Platform Revenue"
+            value={formatCurrency(paidRevenue)}
+            subtitle={totalRevenue > 0 ? `Platforms' own claims · ${formatPercent(claimedPct)} of store revenue` : "Platforms' own claims, combined"}
+            accentColor="#818cf8"
+          />
+        )}
         <MetricCard
           title="Total Ad Spend"
           value={formatCurrency(totalSpend)}
@@ -501,6 +509,32 @@ export default function AttributionContent() {
       {/* Mobile cards */}
       <div className="md:hidden space-y-3">
         <h2 className="text-sm font-bold text-gray-700 px-1">{shopifyMode ? 'What the platforms say' : 'Platform Breakdown'}</h2>
+        {shopifyMode && platformRows.length > 0 && (
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
+            <p className="text-xs text-gray-400 mb-2">Platforms combined</p>
+            <div className={`grid ${showShopifyCol ? 'grid-cols-4' : 'grid-cols-3'} gap-2 text-center`}>
+              <div className="bg-gray-50 rounded-xl p-2.5">
+                <p className="text-xs text-gray-400 mb-0.5">Revenue</p>
+                <p className="font-bold text-gray-800 text-sm">{formatCurrency(paidRevenue, true)}</p>
+              </div>
+              {showShopifyCol && (
+                <div className="bg-[#96BF48]/10 rounded-xl p-2.5">
+                  <p className="text-xs text-gray-500 mb-0.5">Shopify</p>
+                  <p className="font-bold text-gray-800 text-sm">{formatCurrency(shopifyPaidTotal, true)}</p>
+                </div>
+              )}
+              <div className="bg-gray-50 rounded-xl p-2.5">
+                <p className="text-xs text-gray-400 mb-0.5">Ad Spend</p>
+                <p className="font-semibold text-gray-700 text-sm">{formatCurrency(totalSpend, true)}</p>
+              </div>
+              <div className="bg-gray-50 rounded-xl p-2.5">
+                <p className="text-xs text-gray-400 mb-0.5">ROAS</p>
+                <p className="font-bold text-gray-800 text-sm">{blendedROAS > 0 ? `${blendedROAS}x` : '—'}</p>
+              </div>
+            </div>
+            {totalRevenue > 0 && <p className="text-[11px] text-gray-400 mt-2">{formatPercent(claimedPct)} of store revenue, on the platforms&apos; own windows.</p>}
+          </div>
+        )}
         {sorted.map(p => (
           <div key={p.platform} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
             <div className="flex items-center justify-between mb-3">
