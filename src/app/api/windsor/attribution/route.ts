@@ -5,7 +5,8 @@ import { getAdsOverview } from '@/src/lib/bqAds';
 import { cacheHeaders } from '@/src/lib/cacheHeaders';
 import { mtdRange } from '@/src/lib/utils';
 import { shopifyql, shopifyConfigured } from '@/src/lib/shopifyql';
-import { storeOnlyWhere, usesDirectData, hasPlatform } from '@/src/lib/client';
+import { storeOnlyWhere, usesDirectData, hasPlatform, getClient, revenueBasis } from '@/src/lib/client';
+import { fetchShopifyChannels, type ChannelRow } from '@/src/lib/shopifyChannels';
 import { fetchShopifyTotals } from '@/src/lib/bqOverview';
 import { fetchMetaInsights } from '@/src/lib/metaLive';
 
@@ -57,6 +58,16 @@ async function fetchShopifyReferrers(from: string, to: string): Promise<Referrer
   }
 }
 
+// Shopify's one-channel-per-order split (paid vs organic, Klaviyo, social,
+// a real Direct bucket). Only fetched for clients whose attribution reads
+// Shopify's record rather than the platforms' claims.
+function wantsShopifyChannels(): boolean {
+  return getClient().ads.attributionBasis === 'shopify';
+}
+async function fetchChannelsIfWanted(from: string, to: string): Promise<ChannelRow[]> {
+  return wantsShopifyChannels() ? fetchShopifyChannels(from, to) : [];
+}
+
 function addDays(dateStr: string, days: number): string {
   const d = new Date(dateStr);
   d.setDate(d.getDate() + days);
@@ -101,10 +112,11 @@ export async function GET(request: NextRequest) {
   if (usesDirectData()) {
     try {
       const range = rangeForTf(tfRaw, dateFrom, dateTo);
-      const [totals, meta, referrers] = await Promise.all([
+      const [totals, meta, referrers, channels] = await Promise.all([
         fetchShopifyTotals(range.from, range.to).catch(() => null),
         hasPlatform('meta') ? fetchMetaInsights(range.from, range.to, { level: 'account' }).catch(() => null) : Promise.resolve(null),
         fetchShopifyReferrers(range.from, range.to),
+        fetchChannelsIfWanted(range.from, range.to),
       ]);
       const totalRevenue = Math.round(totals?.totalSales ?? 0);
       const totalOrders = totals?.orders ?? 0;
@@ -125,7 +137,7 @@ export async function GET(request: NextRequest) {
       const grandTotal = attribution.reduce((s, a) => s + a.revenue, 0) || 1;
       for (const a of attribution) a.percentage = Math.round((a.revenue / grandTotal) * 1000) / 10;
       const claimedPct = totalRevenue > 0 ? Math.round((attributedRevenue / totalRevenue) * 1000) / 10 : 0;
-      return NextResponse.json({ source: 'direct_live', totalRevenue, totalSpend, attribution, claimedPct, referrers }, { headers: cacheHeaders(tfRaw === 'today') });
+      return NextResponse.json({ source: 'direct_live', totalRevenue, totalSpend, attribution, claimedPct, referrers, channels, channelBasis: revenueBasis() }, { headers: cacheHeaders(tfRaw === 'today') });
     } catch (err) {
       return NextResponse.json({ source: 'error', error: String(err), attribution: [] });
     }
@@ -137,10 +149,11 @@ export async function GET(request: NextRequest) {
 
   try {
     const range = rangeForTf(tfRaw, dateFrom, dateTo);
-    const [overview, ads, referrers] = await Promise.all([
+    const [overview, ads, referrers, channels] = await Promise.all([
       getOverview(range.from, range.to),
       getAdsOverview(range.from, range.to).catch(() => ({ platforms: [], dailySpend: [] })),
       fetchShopifyReferrers(range.from, range.to),
+      fetchChannelsIfWanted(range.from, range.to),
     ]);
 
     const totalRevenue = overview.metrics.totalRevenue;
@@ -194,6 +207,9 @@ export async function GET(request: NextRequest) {
       /** Combined platform-claimed revenue as % of store revenue (>100 = overlap). */
       claimedPct,
       referrers,
+      /** Shopify's own one-channel-per-order split (clients on the Shopify attribution basis). */
+      channels,
+      channelBasis: revenueBasis(),
     }, { headers: cacheHeaders(tfRaw === 'today') });
   } catch (err) {
     return NextResponse.json({ source: 'error', error: String(err), attribution: [] });
