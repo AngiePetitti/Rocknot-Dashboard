@@ -99,6 +99,8 @@ const num = (v: unknown): number => { const n = Number(v); return Number.isFinit
 /** Channel columns to try, best first: marketing_channel splits paid from organic; referring_channel is coarser. */
 export const CHANNEL_COLUMNS = ['marketing_channel', 'referring_channel'] as const;
 export type ChannelColumn = typeof CHANNEL_COLUMNS[number];
+/** marketing_channel exists on the sales schema from Admin API 2026-10; the rest of the app queries 2026-04. */
+export const CHANNEL_API_VERSION: Record<ChannelColumn, string | undefined> = { marketing_channel: '2026-10', referring_channel: undefined };
 
 export interface ChannelFetch {
   rows: ChannelRow[];
@@ -110,7 +112,7 @@ export interface ChannelFetch {
 
 async function queryChannelColumn(column: ChannelColumn, from: string, to: string): Promise<Row[]> {
   const ql = `FROM sales SHOW orders, gross_sales, discounts, net_sales, total_sales GROUP BY ${column} ${storeOnlyWhere()} SINCE ${from} UNTIL ${to} ORDER BY net_sales DESC LIMIT 100`;
-  const { columns, rows, parseErrors } = await runShopifyQLRaw(ql, { timeoutMs: 15000 });
+  const { columns, rows, parseErrors } = await runShopifyQLRaw(ql, { timeoutMs: 15000, apiVersion: CHANNEL_API_VERSION[column] });
   if (parseErrors?.length) throw new Error(parseErrors.join('; '));
   return rows.map(r => {
     if (!Array.isArray(r)) return r;
