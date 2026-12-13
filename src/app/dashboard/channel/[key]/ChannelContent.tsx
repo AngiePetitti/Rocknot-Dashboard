@@ -157,7 +157,11 @@ export default function ChannelContent({ channelKey }: { channelKey: string }) {
                       // Marketplace orders usually carry no customer record — skip the rows rather than show zeros.
                       ...(t.customers > 0 ? [
                         ['Customers', n(t.customers), n(s.customers)],
-                        ['Returning customers', pct(t.returningCustomers, t.customers), pct(s.returningCustomers, s.customers)],
+                        ['New customers', `${n(Math.max(0, t.customers - t.returningCustomers))} (${pct(Math.max(0, t.customers - t.returningCustomers), t.customers)})`, `${n(Math.max(0, s.customers - s.returningCustomers))} (${pct(Math.max(0, s.customers - s.returningCustomers), s.customers)})`],
+                        ['Returning customers', `${n(t.returningCustomers)} (${pct(t.returningCustomers, t.customers)})`, `${n(s.returningCustomers)} (${pct(s.returningCustomers, s.customers)})`],
+                      ] : []),
+                      ...(data.repeat && data.repeat.buyers > 0 ? [
+                        ['Bought 2+ times (this range)', `${n(data.repeat.repeatBuyers)} of ${n(data.repeat.buyers)} (${pct(data.repeat.repeatBuyers, data.repeat.buyers)})`, '—'],
                       ] : []),
                     ] as [string, string, string][]).map(([k, a, b]) => (
                       <tr key={k} className="border-b border-gray-50">

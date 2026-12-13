@@ -37,7 +37,39 @@ export interface ChannelData {
     contribution: number | null; contributionPct: number | null;
   };
   prior?: { range: { from: string; to: string }; totals: ChannelTotals; store: ChannelTotals } | null;
+  /** In-range repeat buying within the channel, from the Orders API; null when the range is too large to scan. */
+  repeat?: { buyers: number; repeatBuyers: number } | null;
   errors: string[];
+}
+
+// Buyers who ordered 2+ times from THIS channel inside the range, counted
+// straight from the Orders API (ShopifyQL cannot group by customer). Bails to
+// null past ~5,000 total store orders rather than report from a partial scan.
+async function fetchChannelRepeat(sourceMatch: string, from: string, to: string): Promise<{ buyers: number; repeatBuyers: number } | null> {
+  try {
+    const { adminGraphql } = await import('@/src/lib/shopifyAdmin');
+    const match = new RegExp(sourceMatch, 'i');
+    const counts = new Map<string, number>();
+    let after: string | null = null;
+    for (let page = 0; page < 20; page++) {
+      const r: { orders: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Array<{ sourceName: string | null; test: boolean; cancelledAt: string | null; customer: { id: string } | null }> } } = await adminGraphql(
+        `query($q: String!, $after: String) { orders(first: 250, after: $after, query: $q) {
+           pageInfo { hasNextPage endCursor }
+           nodes { sourceName test cancelledAt customer { id } } } }`,
+        { q: `created_at:>=${from} created_at:<=${to}`, after }, 20000);
+      for (const o of r.orders.nodes) {
+        if (o.test || o.cancelledAt || !match.test(o.sourceName || '')) continue;
+        const cid = o.customer?.id;
+        if (cid) counts.set(cid, (counts.get(cid) || 0) + 1);
+      }
+      if (!r.orders.pageInfo.hasNextPage) break;
+      if (page === 19) return null; // range too big for an honest count
+      after = r.orders.pageInfo.endCursor;
+    }
+    let repeatBuyers = 0;
+    counts.forEach(c => { if (c >= 2) repeatBuyers += 1; });
+    return { buyers: counts.size, repeatBuyers };
+  } catch { return null; }
 }
 
 const TOTAL_FIELDS = 'orders, gross_sales, discounts, returns, net_sales, total_sales, average_order_value, customers, returning_customers';
@@ -84,7 +116,7 @@ export async function fetchChannel(key: string, from: string, to: string, prior?
   const today = todayPst();
   const openFrom = addDays(today, -channel.returnWindowDays);
 
-  const [totals, store, all, open, daily, byLine, byProduct, bySize, byRegion, priorTotals, priorStore, returnedItems] = await Promise.all([
+  const [totals, store, all, open, daily, byLine, byProduct, bySize, byRegion, priorTotals, priorStore, returnedItems, repeat] = await Promise.all([
     q('totals', `FROM sales SHOW ${TOTAL_FIELDS} ${W} ${range}`, totalsOf, EMPTY),
     q('store', `FROM sales SHOW ${TOTAL_FIELDS} ${S} ${range}`, totalsOf, EMPTY),
     q('all', `FROM sales SHOW net_sales ${range}`, rows => num(rows[0]?.net_sales), 0),
@@ -101,6 +133,7 @@ export async function fetchChannel(key: string, from: string, to: string, prior?
     // Count of returns for the partner's per-return charge (one pair per order,
     // so returned items ≈ returns). Falls back to an estimate when unavailable.
     channel.returnFee != null ? returnedQuantity(W, range) : Promise.resolve(null),
+    fetchChannelRepeat(channel.sourceMatch, from, to),
   ]);
 
   // Contribution: net after returns − marketplace commission − cost of goods.
@@ -132,7 +165,7 @@ export async function fetchChannel(key: string, from: string, to: string, prior?
 
   return {
     channel, range: { from, to }, totals, store, allNet: all,
-    openWindow: open, daily, byLine, byProduct, bySize, byRegion, economics,
+    openWindow: open, daily, byLine, byProduct, bySize, byRegion, economics, repeat,
     prior: prior && priorTotals && priorStore ? { range: prior, totals: priorTotals, store: priorStore } : null,
     errors,
   };

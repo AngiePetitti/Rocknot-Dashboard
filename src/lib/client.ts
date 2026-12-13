@@ -485,9 +485,12 @@ const ROCKNOT: ClientProfile = {
   // lands as its own channel; app buyers ARE store customers, so it counts in
   // the Overview's sales, orders, AOV and MER.
   marketplaces: [
-    { key: 'nordstrom', label: 'Nordstrom', shopifyChannel: 'Dscopify Dropship', sourceMatch: 'dscopify', commissionPct: 20, returnFee: 5, returnWindowDays: 90,
+    // sourceMatch covers the Orders API's sourceName too, which uses raw app
+    // ids ('2653365' for Shopney) or channel names ('Nordstrom'), not the
+    // display names (verified against live orders, Dec 13 2026).
+    { key: 'nordstrom', label: 'Nordstrom', shopifyChannel: 'Dscopify Dropship', sourceMatch: 'dscopify|nordstrom', commissionPct: 20, returnFee: 5, returnWindowDays: 90,
       description: 'Nordstrom Marketplace dropship · Shopify sales channel "Dscopify Dropship" · orders at full retail; Nordstrom keeps a commission and bills per return, neither in Shopify' },
-    { key: 'app', label: 'Rocknot App', shopifyChannel: 'Shopney - Mobile App', sourceMatch: 'shopney', commissionPct: null, returnFee: null, returnWindowDays: 30, countInMer: true, countInSales: true, icon: '📱',
+    { key: 'app', label: 'Rocknot App', shopifyChannel: 'Shopney - Mobile App', sourceMatch: 'shopney|^2653365$', commissionPct: null, returnFee: null, returnWindowDays: 30, countInMer: true, countInSales: true, icon: '📱',
       description: 'Rocknot mobile app (Shopney) · Shopify sales channel "Shopney - Mobile App" · app buyers are store customers; counted in store sales and MER' },
   ],
   // L&A Showroom (Dallas) sells Rocknot wholesale (Nov 2026, per Angie).
