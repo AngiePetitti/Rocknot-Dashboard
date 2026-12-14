@@ -5,6 +5,7 @@ import { getFactoryToken, resetFactoryToken } from '@/src/lib/factoryLink';
 import { boardAccess, cleanEmails } from '@/src/lib/boardAccess';
 import { getServerSession } from 'next-auth';
 import { authOptions, authConfigured } from '@/src/lib/auth';
+import { getClient } from '@/src/lib/client';
 
 export const dynamic = 'force-dynamic';
 
@@ -59,7 +60,7 @@ function readCustom(v: unknown): CustomItem[] {
 }
 
 interface Season { until: string; note: string }
-interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[]; attachments: Record<string, RefFile[]>; /** Factory queue order, most urgent first (run ids). */ queueOrder: string[]; legacyImported: string; /** Set when the owner hides the old-sheet list for good. */ legacyHidden: string; /** Old-sheet line numbers already brought in. */ legacyDone: number[]; legacyProdImported: string; legacyPreparedImported: string }
+interface BoardMeta { factoryNames: Record<string, string>; pinned: string[]; seasonal: Record<string, Season>; planners: string[]; custom: CustomItem[]; attachments: Record<string, RefFile[]>; /** Factory queue order, most urgent first (run ids). */ queueOrder: string[]; legacyImported: string; /** Set when the owner hides the old-sheet list for good. */ legacyHidden: string; /** Old-sheet line numbers already brought in. */ legacyDone: number[]; legacyProdImported: string; legacyPreparedImported: string; /** Date the 2027 factory order replaced the hand-typed new arrivals (one-time, Rocknot). */ factory2027Imported: string }
 
 function readSeasonal(v: unknown): Record<string, Season> {
   const out: Record<string, Season> = {};
@@ -70,9 +71,61 @@ function readSeasonal(v: unknown): Record<string, Season> {
   return out;
 }
 
+// The 2027 factory order (ROCKNOT_2027_Factory_Order.pdf, Dec 14 2026):
+// replaces the hand-typed new arrivals once, grouped per Angie — Edge straps
+// together, Sandstone together, Rose together, Aqua together.
+const F27 = (id: string, name: string, note: string, lines: [string, number][]): CustomItem => ({
+  id: `f27_${id}`, kind: 'new', name, note, files: [], addedBy: '2027 factory order', addedAt: '2026-12-14',
+  lines: lines.map(([option, qty]) => ({ option, qty })),
+});
+const FACTORY_2027: CustomItem[] = [
+  F27('hoodie', 'Zip-Up Hoodie', 'Ship by Tue Jan 12 · Air · Launch Fri Jan 29 · 2,000 units. Off-white is the new color — the line to trim to play it safer. String colors: confirm.', [
+    ['Black · Small', 480], ['Black · Medium', 445], ['Black · Large', 190], ['Black · Extra large', 85],
+    ['Off-white · Small', 320], ['Off-white · Medium', 295], ['Off-white · Large', 130], ['Off-white · Extra large', 55],
+  ]),
+  F27('edge', 'Edge Straps', 'Ship by Tue Jan 19 · Air · Launch Fri Feb 5. Gunmetal is optional (half the Crystal order) — confirm before ordering. Chocolate matches the Crystal/black order and launches Feb 26.', [
+    ['Gunmetal, black leather · 20"', 100], ['Gunmetal, black leather · 36"', 125], ['Gunmetal, black leather · 46"', 125], ['Gunmetal, black leather · 50"', 75],
+    ['Chocolate rhinestones, chocolate leather · 20"', 200], ['Chocolate rhinestones, chocolate leather · 36"', 250], ['Chocolate rhinestones, chocolate leather · 46"', 250], ['Chocolate rhinestones, chocolate leather · 50"', 150],
+  ]),
+  F27('sasha', 'Sasha', 'Ship by Fri Jan 22 · Air · Launch Fri Feb 12. Zipper styles go after zipper approval; totes after sample approval.', [
+    ['Sasha 2.0 zipper · Champagne Bubbles', 450], ['Sasha 2.0 zipper · Pink', 340], ['Sasha 2.0 zipper · Gunmetal', 100], ['Sasha 2.0 zipper · Antique Gold', 100],
+    ['Sasha small tote · Crystal', 300], ['Sasha large tote · Crystal', 100],
+  ]),
+  F27('daniella', 'Daniella', 'Ship by Fri Jan 22 · Air · Launch Fri Feb 26 with the chocolate Edge strap. Factory minimum 100.', [
+    ['Larger, genuine leather · Brown', 100],
+  ]),
+  F27('straw', 'Straw', 'Ship by Fri Feb 26 · Boat · Launch Fri Apr 9 · 1,150 units.', [
+    ['Shilo crochet, new interior · Tan', 450], ['Shilo crochet, new interior · Black', 120],
+    ['Zuma straw tote · Tan', 230], ['Zuma straw tote · Black', 150], ['Straw bag · Chocolate', 200],
+  ]),
+  F27('sandstone', 'Sandstone Collection', 'Ship by Tue Mar 2 · Air · Launch Fri Mar 19 · 3,415 units. Sized to 2x the Chocolate launch.', [
+    ['Magnum Crown · 30"', 100], ['Magnum Crown · 46"', 80], ['Magnum Crown · 50"', 40],
+    ['Chain · 30"', 285], ['Chain · 46"', 280], ['Chain · 50"', 255],
+    ['Petite Crown · 30"', 135], ['Petite Crown · 46"', 215], ['Petite Crown · 50"', 150],
+    ['Twin · 30"', 135], ['Twin · 46"', 100], ['Twin · 50"', 150],
+    ['Swing · one length', 250], ['Ozzie · one length', 250],
+    ['Duo #211 · Sage', 100], ['Hezi · Taupe', 300], ['Ori, suede · Taupe', 390], ['Ori · Tan', 100], ['RO Sling · White', 100],
+  ]),
+  F27('rose', 'Cherry Blossom (Rose)', 'Ship by Fri Mar 12 · Boat · Launch Fri Apr 23 · 2,920 units. Gali size split set by Angie.', [
+    ['Chain · 30"', 285], ['Chain · 46"', 280], ['Chain · 50"', 255],
+    ['Petite Crown · 30"', 135], ['Petite Crown · 46"', 215], ['Petite Crown · 50"', 150],
+    ['Magnum Crown · 30"', 100], ['Magnum Crown · 46"', 80], ['Magnum Crown · 50"', 40],
+    ['Swing · one length', 250], ['Ozzie · one length', 250],
+    ['Duo #110 · Rose', 80], ['Fia, suede · Rose', 150], ['Maya phone bag, rhinestone · Rose', 120], ['Noa · Rose', 80],
+    ['Gali chain top · Small', 150], ['Gali chain top · Medium', 150], ['Gali chain top · Large', 75], ['Gali chain top · Extra large', 75],
+  ]),
+  F27('aqua', 'Aqua', 'Ship by Fri Apr 9 · Boat · Launch Fri May 21 · 500 units. Test color — stays small until early sales.', [
+    ['Chain · 30"', 40], ['Chain · 46"', 35], ['Chain · 50"', 35],
+    ['Petite Crown · 30"', 20], ['Petite Crown · 46"', 35], ['Petite Crown · 50"', 15],
+    ['Magnum Crown · 30"', 20], ['Magnum Crown · 46"', 15],
+    ['Twin · 30"', 20], ['Twin · 46"', 15], ['Ozzie · one length', 45],
+    ['Fia #83 · Aqua', 90], ['Dalia · Aqua', 25], ['Duo #339 · Aqua', 55], ['New Hezi · Aqua', 35],
+  ]),
+];
+
 async function load(): Promise<BoardMeta> {
   const raw = await loadDoc(DOC);
-  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, queueOrder: [], legacyImported: '', legacyHidden: '', legacyDone: [], legacyProdImported: '', legacyPreparedImported: '' };
+  if (!raw) return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, queueOrder: [], legacyImported: '', legacyHidden: '', legacyDone: [], legacyProdImported: '', legacyPreparedImported: '', factory2027Imported: '' };
   try {
     const parsed = JSON.parse(raw) as Partial<BoardMeta>;
     return {
@@ -88,10 +141,20 @@ async function load(): Promise<BoardMeta> {
       legacyDone: Array.isArray(parsed.legacyDone) ? parsed.legacyDone.filter((n: unknown) => Number.isInteger(n)) : [],
       legacyProdImported: typeof parsed.legacyProdImported === 'string' ? parsed.legacyProdImported : '',
       legacyPreparedImported: typeof parsed.legacyPreparedImported === 'string' ? parsed.legacyPreparedImported : '',
+      factory2027Imported: typeof parsed.factory2027Imported === 'string' ? parsed.factory2027Imported : '',
     };
   } catch {
-    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, queueOrder: [], legacyImported: '', legacyHidden: '', legacyDone: [], legacyProdImported: '', legacyPreparedImported: '' };
+    return { factoryNames: {}, pinned: [], seasonal: {}, planners: [], custom: [], attachments: {}, queueOrder: [], legacyImported: '', legacyHidden: '', legacyDone: [], legacyProdImported: '', legacyPreparedImported: '', factory2027Imported: '' };
   }
+}
+
+// One-time swap (per Angie, Dec 14 2026): drop the hand-typed new arrivals
+// and put in the 2027 factory order, grouped by drop/color. Samples stay.
+async function applyFactory2027(meta: BoardMeta): Promise<void> {
+  if (getClient().id !== 'rocknot' || meta.factory2027Imported) return;
+  meta.custom = [...meta.custom.filter(c => c.kind !== 'new'), ...FACTORY_2027];
+  meta.factory2027Imported = '2026-12-14';
+  await saveDoc(DOC, JSON.stringify(meta));
 }
 
 export async function GET() {
@@ -100,6 +163,7 @@ export async function GET() {
     // The factory's private link (created the first time the board loads).
     const factoryToken = await getFactoryToken(true).catch(() => null);
     const meta = await load();
+    await applyFactory2027(meta);
     const access = await boardAccess(meta.planners);
     // Only the people who manage the list see who is on it.
     return NextResponse.json({ configured: true, ...meta, planners: access.canManage ? meta.planners : [], ...access, factoryPath: factoryToken ? `/factory/${factoryToken}` : null });
@@ -127,6 +191,7 @@ export async function POST(req: NextRequest) {
     // load() throws on a storage failure, so a quota blip can never be saved
     // back as an empty board.
     const meta = await load();
+    await applyFactory2027(meta);
     // Factory names, priority stars and saved-for-later are part of planning.
     if (!Array.isArray(body.planners) && !(await boardAccess(meta.planners)).canPlan) {
       return NextResponse.json({ error: 'Only the people who plan production can change this' }, { status: 403 });
