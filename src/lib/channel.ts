@@ -39,6 +39,8 @@ export interface ChannelData {
   prior?: { range: { from: string; to: string }; totals: ChannelTotals; store: ChannelTotals } | null;
   /** In-range repeat buying within the channel, from the Orders API; null when the range is too large to scan. */
   repeat?: { buyers: number; repeatBuyers: number } | null;
+  /** New vs returning buyers per calendar month (last 6 months, regardless of the selected range). */
+  monthly?: ChannelMonth[] | null;
   errors: string[];
 }
 
@@ -69,6 +71,33 @@ async function fetchChannelRepeat(sourceMatch: string, from: string, to: string)
     let repeatBuyers = 0;
     counts.forEach(c => { if (c >= 2) repeatBuyers += 1; });
     return { buyers: counts.size, repeatBuyers };
+  } catch { return null; }
+}
+
+export interface ChannelMonth { month: string; customers: number; newCustomers: number; returningCustomers: number; orders: number; net: number }
+
+// New vs returning buyers per calendar month for the channel, last 6 months.
+// Two plain TIMESERIES queries (all buyers, then first-time only) — combining
+// GROUP BY customer_type with TIMESERIES is flaky across ShopifyQL versions.
+async function fetchChannelMonthly(W: string): Promise<ChannelMonth[] | null> {
+  const today = todayPst();
+  const start = `${today.slice(0, 7)}-01`;
+  const d = new Date(`${start}T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() - 5);
+  const from = d.toISOString().slice(0, 10);
+  try {
+    const [all, firsts] = await Promise.all([
+      shopifyql(`FROM sales SHOW orders, net_sales, customers ${W} TIMESERIES month SINCE ${from} UNTIL ${today}`),
+      shopifyql(`FROM sales SHOW customers ${W} AND customer_type = 'First-time' TIMESERIES month SINCE ${from} UNTIL ${today}`),
+    ]);
+    const newBy = new Map<string, number>();
+    for (const r of firsts) newBy.set(String(r.month || '').slice(0, 7), Math.round(num(r.customers)));
+    const out = all.map(r => {
+      const month = String(r.month || '').slice(0, 7);
+      const customers = Math.round(num(r.customers));
+      const nw = Math.min(customers, newBy.get(month) || 0);
+      return { month, customers, newCustomers: nw, returningCustomers: Math.max(0, customers - nw), orders: Math.round(num(r.orders)), net: num(r.net_sales) };
+    }).filter(m => m.month);
+    return out.some(m => m.customers > 0) ? out : null;
   } catch { return null; }
 }
 
@@ -135,6 +164,7 @@ export async function fetchChannel(key: string, from: string, to: string, prior?
     channel.returnFee != null ? returnedQuantity(W, range) : Promise.resolve(null),
     fetchChannelRepeat(channel.sourceMatch, from, to),
   ]);
+  const monthly = await fetchChannelMonthly(W);
 
   // Contribution: net after returns − marketplace commission − cost of goods.
   // Commission comes from the profile (null until Kailee confirms the rate).
@@ -165,7 +195,7 @@ export async function fetchChannel(key: string, from: string, to: string, prior?
 
   return {
     channel, range: { from, to }, totals, store, allNet: all,
-    openWindow: open, daily, byLine, byProduct, bySize, byRegion, economics, repeat,
+    openWindow: open, daily, byLine, byProduct, bySize, byRegion, economics, repeat, monthly,
     prior: prior && priorTotals && priorStore ? { range: prior, totals: priorTotals, store: priorStore } : null,
     errors,
   };

@@ -207,6 +207,31 @@ export default function ChannelContent({ channelKey }: { channelKey: string }) {
             </Card>
           </div>
 
+          {/* ── Monthly new vs returning buyers (last 6 months, fixed window) ── */}
+          {data.monthly && data.monthly.length > 0 && (
+            <Card className="mb-6">
+              <h3 className="text-sm font-bold text-gray-800 mb-1">New vs Returning Buyers by Month</h3>
+              <p className="text-[11px] text-gray-400 mb-3">Last 6 calendar months on {label}, regardless of the date range above. &quot;New&quot; = first-ever purchase from {client.wordmark} happened through this channel that month.</p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm min-w-[520px]">
+                  <thead><tr className="border-b border-gray-100"><TH>Month</TH><TH right>Customers</TH><TH right>New</TH><TH right>Returning</TH><TH right>Orders</TH><TH right>Net sales</TH></tr></thead>
+                  <tbody>
+                    {data.monthly.map(m => (
+                      <tr key={m.month} className="border-b border-gray-50">
+                        <TD className="text-gray-600">{new Date(`${m.month}-15T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })}</TD>
+                        <TD right className="font-semibold text-gray-800">{n(m.customers)}</TD>
+                        <TD right className="text-gray-600">{m.customers > 0 ? `${n(m.newCustomers)} (${pct(m.newCustomers, m.customers)})` : '—'}</TD>
+                        <TD right className="text-gray-600">{m.customers > 0 ? `${n(m.returningCustomers)} (${pct(m.returningCustomers, m.customers)})` : '—'}</TD>
+                        <TD right className="text-gray-600">{n(m.orders)}</TD>
+                        <TD right className="text-gray-600">{$(m.net)}</TD>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
+
           {/* ── Breakdowns ── */}
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 md:gap-6 mb-6">
             <Card>
