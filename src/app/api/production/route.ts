@@ -110,7 +110,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Storage not configured' }, { status: 500 });
-  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; queueOrder?: unknown; attachKey?: string; files?: unknown; needLegacy?: { product?: string; variant?: string; qty?: number }[]; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string; legacyIdx?: unknown };
+  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; clearCustomKind?: string; queueOrder?: unknown; attachKey?: string; files?: unknown; needLegacy?: { product?: string; variant?: string; qty?: number }[]; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string; legacyIdx?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -189,6 +189,8 @@ export async function POST(req: NextRequest) {
       if (files.length) meta.attachments[body.attachKey] = files; else delete meta.attachments[body.attachKey];
     } else if (Array.isArray(body.queueOrder)) {
       meta.queueOrder = body.queueOrder.filter((p): p is string => typeof p === 'string' && p.length < 300).slice(0, 500);
+    } else if (typeof body.clearCustomKind === 'string' && (body.clearCustomKind === 'new' || body.clearCustomKind === 'sample')) {
+      meta.custom = meta.custom.filter(c => c.kind !== body.clearCustomKind);
     } else if (typeof body.removeCustom === 'string' && body.removeCustom) {
       meta.custom = meta.custom.filter(c => c.id !== body.removeCustom);
     } else if (Array.isArray(body.planners)) {

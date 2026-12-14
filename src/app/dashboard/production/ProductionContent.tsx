@@ -224,6 +224,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
   const [sort, setSort] = useState<'most' | 'least' | 'name'>('most');
   const [category, setCategory] = useState('all');
   const [search, setSearch] = useState('');
+  const [boardSearch, setBoardSearch] = useState('');
   const [zoom, setZoom] = useState<{ url: string; name: string } | null>(null);
 
   // Per-variant overrides of the suggested selection (tick + quantity).
@@ -535,6 +536,15 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     if (await postCustom({ custom: { id: customForm.id, kind: customForm.kind, name: customForm.name, note: customForm.note, lines, files: customForm.files } })) setCustomForm(null);
     setCustomBusy('');
   }
+  async function clearAllCustom(kind: 'new' | 'sample') {
+    const count = custom.filter(c => c.kind === kind).length;
+    if (!count) return;
+    const what = kind === 'new' ? t('new arrivals', '新品') : t('samples', '样品');
+    if (!window.confirm(t(`Remove all ${count} ${what} from this list? This cannot be undone.`, `确定要删除全部 ${count} 个${what}吗？此操作无法撤销。`))) return;
+    setCustomBusy('clear'); setError('');
+    await postCustom({ clearCustomKind: kind });
+    setCustomBusy('');
+  }
   async function removeCustom(c: CustomItem) {
     if (!window.confirm(`Remove "${c.name}" from the list?`)) return;
     setCustomBusy(c.id); setError('');
@@ -611,6 +621,17 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     () => toRuns(reorders.filter(r => r.status === 'received')).sort((a, b) => (b.lines[0].receivedDate || '').localeCompare(a.lines[0].receivedDate || '')).slice(0, 12),
     [reorders]
   );
+
+  // Board-wide search: every order line whose product, variant, PO or factory
+  // name matches, whatever stage it is at, newest first.
+  const boardMatches = useMemo(() => {
+    const q = clean(boardSearch);
+    if (q.length < 2) return [];
+    return reorders
+      .filter(r => clean(r.product).includes(q) || clean(r.variant).includes(q) || clean(r.po || '').includes(q) || clean(factoryNames[clean(r.product)] || '').includes(q))
+      .sort((a, b) => (b.receivedDate || b.stageDate || b.orderedDate || '').localeCompare(a.receivedDate || a.stageDate || a.orderedDate || ''))
+      .slice(0, 50);
+  }, [reorders, boardSearch, factoryNames]);
 
   // History: what was received, and what shipped and is still on its way, in the chosen window.
   const history = useMemo(() => {
@@ -727,6 +748,40 @@ export default function ProductionContent({ factory = false }: { factory?: boole
             </span>
           </button>
         ))}
+      </div>
+
+      {/* Board-wide search: find a product anywhere — queue, production, shipped or received. */}
+      <div className={canManage ? 'mb-2' : 'mb-5'}>
+        <input type="search" value={boardSearch} onChange={e => setBoardSearch(e.target.value)}
+          placeholder={t('Search the whole board — is it in queue, ordered, or shipped?', '搜索整个看板——在排队、已下单还是已发货？')}
+          aria-label="Search all orders on the board"
+          className="w-full max-w-xl text-sm bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-violet-400" />
+        {boardSearch.trim().length >= 2 && (
+          <div className="mt-2 bg-white border border-gray-200 rounded-2xl p-4">
+            {boardMatches.length === 0 ? (
+              <p className="text-sm text-gray-500">{t('No order on the board matches that. Check the Needs ordering tab to see if it still needs a production run.', '看板上没有匹配的订单。请到“需下单”页查看是否仍需安排生产。')}</p>
+            ) : (<>
+              <p className="text-xs text-gray-500 mb-2">{t(`${boardMatches.length} matching order line${boardMatches.length === 1 ? '' : 's'} on the board (newest first):`, `看板上有 ${boardMatches.length} 条匹配的订单（最新在前）：`)}</p>
+              <ul className="divide-y divide-gray-100">
+                {boardMatches.map((r, i) => {
+                  const s = r.status === 'received' ? { label: t('Received', '已收货'), cls: 'bg-green-100 text-green-800', date: r.receivedDate, tab: 'history' as const }
+                    : r.stage === 'shipped' ? { label: t('Shipped', '已发货'), cls: 'bg-sky-100 text-sky-800', date: r.stageDate || r.orderedDate, tab: 'making' as const }
+                    : r.stage === 'production' ? { label: t('In production', '生产中'), cls: 'bg-violet-100 text-violet-800', date: r.stageDate || r.orderedDate, tab: 'making' as const }
+                    : r.stage === 'pending' ? { label: t('Waiting approval', '待审批'), cls: 'bg-orange-100 text-orange-800', date: r.orderedDate, tab: 'approve' as const }
+                    : { label: t('Factory queue', '工厂排队'), cls: 'bg-amber-100 text-amber-800', date: r.orderedDate, tab: 'factory' as const };
+                  return (
+                    <li key={i} className="py-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                      <span className="font-semibold text-gray-900">{r.product}</span>
+                      <span className="text-gray-500">{r.variant} ×{r.qty}</span>
+                      <button type="button" onClick={() => { setTab(s.tab); setBoardSearch(''); }}
+                        className={`ml-auto text-xs font-bold rounded-full px-2 py-0.5 ${s.cls}`}>{s.label}{s.date ? ` · ${s.date}` : ''}</button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>)}
+          </div>
+        )}
       </div>
 
       {canManage && (
@@ -980,6 +1035,9 @@ export default function ProductionContent({ factory = false }: { factory?: boole
               <div className="flex gap-2">
                 <button type="button" onClick={() => setCustomForm({ kind: 'new', name: '', note: '', files: [], lines: [{ option: '', qty: '' }] })} className="text-sm font-semibold px-3 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white">+ {t('New arrival', '新品')}</button>
                 <button type="button" onClick={() => setCustomForm({ kind: 'sample', name: '', note: '', files: [], lines: [{ option: '', qty: '' }] })} className="text-sm font-semibold px-3 py-2 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50">+ {t('Sample', '样品')}</button>
+                {custom.some(c => c.kind === 'new') && (
+                  <button type="button" disabled={customBusy === 'clear'} onClick={() => clearAllCustom('new')} className="text-sm font-semibold px-3 py-2 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50">{customBusy === 'clear' ? t('Clearing…', '清除中…') : t('Clear all new arrivals', '清除所有新品')}</button>
+                )}
               </div>
             )}
           </div>
