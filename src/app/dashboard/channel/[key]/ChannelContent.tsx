@@ -70,7 +70,7 @@ export default function ChannelContent({ channelKey }: { channelKey: string }) {
     if (dateFrom) p.set('date_from', dateFrom);
     if (dateTo) p.set('date_to', dateTo);
     if (compareOn) p.set('compare', 'true');
-    if (compareOn && (compareTo === 'month' || compareTo === 'year')) p.set('compare_to', compareTo);
+    if (compareOn && compareTo && compareTo !== 'prior') p.set('compare_to', compareTo);
     fetch(`/api/channel/${channelKey}?${p}`, { cache: 'no-store' }).then(r => r.json()).then(setData).catch(() => setData({ source: 'error', error: 'Failed to load' }));
   }, [channelKey, tfRaw, dateFrom, dateTo, compareOn, compareTo]);
 
