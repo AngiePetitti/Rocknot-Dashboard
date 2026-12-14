@@ -308,6 +308,23 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
         // The factory queue runs in the priority order the planners set.
         const ranked = stage === 'ordered' && order !== undefined;
         if (ranked) { const at = (r: Run) => { const i = order!.indexOf(r.id); return i < 0 ? 1e9 : i; }; col.sort((a, b) => at(a) - at(b)); }
+        // 2027 launch collections work one collection at a time (per Angie,
+        // Dec 14 2026): orders tagged [Edge...], [Sandstone], [...Rose...],
+        // [Aqua] sit together after the regular restocks, in that priority.
+        if (stage === 'ordered') {
+          const collRank = (r: Run) => {
+            const m = /\]\s*\[([^\]]+)\]/.exec(r.product);
+            if (!m) return 0; // regular restocks keep their place at the front
+            const c = m[1].toLowerCase();
+            if (c.includes('edge')) return 1;
+            if (c.includes('sandstone')) return 2;
+            if (c.includes('rose') || c.includes('cherry')) return 3;
+            if (c.includes('aqua')) return 4;
+            return 5;
+          };
+          const idx = new Map(col.map((r, i) => [r.id, i]));
+          col.sort((a, b) => collRank(a) - collRank(b) || (idx.get(a.id)! - idx.get(b.id)!));
+        }
         // In the queue, a second order for a product sits right under the first, so
         // the factory sees everything asked for that product in one place.
         const sameCount = new Map<string, number>(); const sameUnits = new Map<string, number>();

@@ -82,7 +82,6 @@ const F27 = (id: string, group: string, name: string, note: string, lines: [stri
 const G_HOODIE = 'Zip-Up Hoodie — ship Tue Jan 12 (Air) · launch Fri Jan 29';
 const G_EDGE = 'Edge Straps — ship Tue Jan 19 (Air) · launch Fri Feb 5';
 const G_SASHA = 'Sasha — ship Fri Jan 22 (Air) · launch Fri Feb 12';
-const G_DANIELLA = 'Daniella — ship Fri Jan 22 (Air) · launch Fri Feb 26';
 const G_STRAW = 'Straw — ship Fri Feb 26 (Boat) · launch Fri Apr 9';
 const G_SAND = 'Sandstone — ship Tue Mar 2 (Air) · launch Fri Mar 19';
 const G_ROSE = 'Cherry Blossom (Rose) — ship Fri Mar 12 (Boat) · launch Fri Apr 23';
@@ -108,7 +107,7 @@ const FACTORY_2027: CustomItem[] = [
   ]),
   F27('sasha_tote_s', G_SASHA, 'Sasha small tote — Crystal', 'Samples being approved.', [['Crystal', 300]]),
   F27('sasha_tote_l', G_SASHA, 'Sasha large tote — Crystal', 'Samples being approved.', [['Crystal', 100]]),
-  F27('daniella', G_DANIELLA, 'Daniella bag, larger, genuine leather — Brown', 'Factory minimum 100. Launches Feb 26 with the chocolate Edge strap.', [['Brown', 100]]),
+  F27('daniella', G_EDGE, 'Daniella bag, larger, genuine leather — Brown', 'Factory minimum 100. Launches Feb 26 with the chocolate Edge strap.', [['Brown', 100]]),
   F27('shilo', G_STRAW, 'Shilo crochet, new interior', '', [['Tan', 450], ['Black', 120]]),
   F27('zuma', G_STRAW, 'Zuma straw tote', '', [['Tan', 230], ['Black', 150]]),
   F27('strawbag', G_STRAW, 'Straw bag — Chocolate', '', [['Chocolate', 200]]),
@@ -174,14 +173,14 @@ async function load(): Promise<BoardMeta> {
 // One-time swap (per Angie, Dec 14 2026): drop the hand-typed new arrivals
 // and put in the 2027 factory order, grouped by drop/color. Samples stay.
 async function applyFactory2027(meta: BoardMeta): Promise<void> {
-  if (getClient().id !== 'rocknot' || meta.factory2027Imported === 'v3') return;
+  if (getClient().id !== 'rocknot' || meta.factory2027Imported === 'v4') return;
   // First run clears the hand-typed new arrivals; later runs replace only the
   // cards an earlier import created (ids f27*), keeping anything added since.
   meta.custom = [
     ...meta.custom.filter(c => (meta.factory2027Imported ? !c.id.startsWith('f27') : c.kind !== 'new')),
     ...FACTORY_2027,
   ];
-  meta.factory2027Imported = 'v3';
+  meta.factory2027Imported = 'v4';
   await saveDoc(DOC, JSON.stringify(meta));
 }
 

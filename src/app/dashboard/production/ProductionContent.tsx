@@ -599,6 +599,13 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     finally { setCustomBusy(''); }
   }
 
+  // Place every card of a launch collection, one PO per product.
+  async function orderCollection(g: string, cards: CustomItem[]) {
+    const name = g.split(' — ')[0];
+    if (!window.confirm(t(`Place ${cards.length} orders — everything in ${name}? Each product becomes its own PO in the factory queue.`, `确定要为 ${name} 下 ${cards.length} 个订单吗？每个产品会生成一张独立的工厂订单。`))) return;
+    for (const c of cards) await sendCustom(c);
+  }
+
   // until = a date saves the product for that season; '' brings it back.
   async function saveSeason(productKey: string, until: string, note: string) {
     setSeasonForm(null);
@@ -1134,7 +1141,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
               </div>
               {error && <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
               <div className="flex gap-2">
-                <button type="button" onClick={saveCustom} disabled={customBusy === 'form' || !!uploading} className="text-sm font-semibold px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{customBusy === 'form' ? t('Saving…', '保存中…') : t('Add to Needs ordering', '加入待下单')}</button>
+                <button type="button" onClick={saveCustom} disabled={customBusy === 'form' || !!uploading} className="text-sm font-semibold px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{customBusy === 'form' ? t('Saving…', '保存中…') : customForm.id ? t('Save changes', '保存修改') : t('Add to Needs ordering', '加入待下单')}</button>
                 <button type="button" onClick={() => setCustomForm(null)} className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-200 text-gray-700">{t('Cancel', '取消')}</button>
               </div>
             </div>
@@ -1156,6 +1163,12 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                   <h4 className="text-sm font-bold text-violet-800">{g.split(' — ')[0]}</h4>
                   {g.includes(' — ') && <span className="text-[11px] text-gray-500">{g.split(' — ').slice(1).join(' — ')}</span>}
                   <span className="text-[11px] font-bold rounded-full px-1.5 py-0.5 bg-violet-100 text-violet-700">{cards.length}</span>
+                  {!viewOnly && cards.length > 1 && (
+                    <button type="button" onClick={() => orderCollection(g, cards)} disabled={!!customBusy}
+                      className="ml-auto text-xs font-semibold px-2.5 py-1 rounded-lg border border-violet-300 text-violet-700 hover:bg-violet-50 disabled:opacity-50">
+                      {t(`Order all ${cards.length}`, `全部下单（${cards.length}）`)}
+                    </button>
+                  )}
                 </div>
               )}
             <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
