@@ -225,6 +225,9 @@ export default function ProductionContent({ factory = false }: { factory?: boole
   const [category, setCategory] = useState('all');
   const [search, setSearch] = useState('');
   const [boardSearch, setBoardSearch] = useState('');
+  // Per-line tick + quantity tweaks on the new-arrival/sample cards (local
+  // until the order is placed, same feel as the product cards above).
+  const [customPicks, setCustomPicks] = useState<Record<string, Record<number, { on?: boolean; qty?: number }>>>({});
   const [zoom, setZoom] = useState<{ url: string; name: string } | null>(null);
 
   // Per-variant overrides of the suggested selection (tick + quantity).
@@ -551,20 +554,35 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     await postCustom({ removeCustom: c.id });
     setCustomBusy('');
   }
-  // Sends it into the same approval → factory flow as a normal reorder.
+  // The line as shown: stored values plus any local tick/quantity tweak.
+  function customLine(c: CustomItem, i: number): { on: boolean; qty: number } {
+    const p = customPicks[c.id]?.[i];
+    return { on: p?.on ?? true, qty: p?.qty ?? c.lines[i].qty };
+  }
+  function setCustomPick(id: string, i: number, patch: { on?: boolean; qty?: number }) {
+    setCustomPicks(prev => ({ ...prev, [id]: { ...prev[id], [i]: { ...prev[id]?.[i], ...patch } } }));
+  }
+  // Sends the TICKED lines (at their adjusted quantities) into the same
+  // approval → factory flow as a normal reorder. Unticked lines stay on the
+  // card so they can be ordered later.
   async function sendCustom(c: CustomItem) {
+    const picked = c.lines.map((l, i) => ({ l, i, p: customLine(c, i) })).filter(x => x.p.on && x.p.qty > 0);
+    if (!picked.length) { setError(t('Tick at least one option to order.', '请至少勾选一个款式。')); return; }
     setCustomBusy(c.id); setError('');
     try {
       const product = `[${c.kind === 'sample' ? 'Sample 样品' : 'New 新品'}] ${c.name}${c.note ? ` · ${c.note}` : ''}`;
       const res = await fetch('/api/reorders', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lines: c.lines.map(l => ({ product, variant: l.option, qty: l.qty })), orderedDate: todayPst() }),
+        body: JSON.stringify({ lines: picked.map(x => ({ product, variant: x.l.option, qty: x.p.qty })), orderedDate: todayPst() }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setError(d?.error || 'Could not place the order. Try again.'); return; }
       if (Array.isArray(d?.reorders)) setReorders(prev => [...prev, ...d.reorders]);
       if (c.files?.length) await postCustom({ attachKey: clean(product), files: c.files });
-      await postCustom({ removeCustom: c.id });
+      const leftover = c.lines.filter((_, i) => !picked.some(x => x.i === i));
+      if (leftover.length) await postCustom({ custom: { ...c, lines: leftover } });
+      else await postCustom({ removeCustom: c.id });
+      setCustomPicks(prev => { const next = { ...prev }; delete next[c.id]; return next; });
       setPlaced({ name: c.name, tab: 'factory' });
       loadReorders();
     } catch { setError('Could not place the order. Check your connection and try again.'); }
@@ -1113,14 +1131,35 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                     <span className={`shrink-0 text-[11px] font-bold rounded-full px-2 py-0.5 ${c.kind === 'sample' ? 'bg-sky-100 text-sky-800' : 'bg-violet-100 text-violet-700'}`}>{c.kind === 'sample' ? t('Sample', '样品') : t('New arrival', '新品')}</span>
                     <h4 className="text-sm font-bold text-gray-900 min-w-0 break-words">{c.name}</h4>
                   </div>
-                  <ul className="text-sm text-gray-700 space-y-0.5">
-                    {c.lines.map((l, i) => <li key={i} className="flex justify-between gap-3"><span className="min-w-0 break-words">{l.option || t('One option', '单一款式')}</span><b className="tabular-nums">{l.qty.toLocaleString()}</b></li>)}
+                  <ul className="text-sm text-gray-700 space-y-1">
+                    {c.lines.map((l, i) => {
+                      const p = customLine(c, i);
+                      return (
+                        <li key={i} className={`flex items-center gap-2 rounded-lg px-1 py-0.5 ${p.on ? '' : 'opacity-50'}`}>
+                          <input type="checkbox" checked={p.on} onChange={e => setCustomPick(c.id, i, { on: e.target.checked })}
+                            aria-label={`Order ${l.option || c.name}`} className="h-4 w-4 shrink-0 rounded border-gray-300 text-violet-600 focus:ring-violet-400" />
+                          <span className="min-w-0 break-words flex-1">{l.option || t('One option', '单一款式')}</span>
+                          <span className="flex items-center shrink-0 border border-gray-200 rounded-lg overflow-hidden">
+                            <button type="button" onClick={() => setCustomPick(c.id, i, { qty: Math.max(0, p.qty - 10) })} aria-label="Less" className="px-2 py-1 text-gray-500 hover:bg-gray-50">−</button>
+                            <input type="number" inputMode="numeric" min={0} value={p.qty} aria-label={`Quantity for ${l.option || c.name}`}
+                              onChange={e => setCustomPick(c.id, i, { qty: Math.max(0, Math.round(Number(e.target.value) || 0)) })}
+                              className="w-14 text-center text-sm font-semibold tabular-nums border-x border-gray-200 py-1 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
+                            <button type="button" onClick={() => setCustomPick(c.id, i, { qty: p.qty + 10 })} aria-label="More" className="px-2 py-1 text-gray-500 hover:bg-gray-50">+</button>
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
                   {c.note && <p className="text-xs text-gray-500 break-words">{c.note}</p>}
                   <RefFiles files={c.files || []} onZoom={setZoom} />
                   <p className="text-[11px] text-gray-400">{t('Added', '添加于')} {dt(c.addedAt)}{c.addedBy ? ` · ${c.addedBy}` : ''}</p>
                   <div className="mt-auto flex flex-wrap items-center gap-2">
-                    <button type="button" onClick={() => sendCustom(c)} disabled={customBusy === c.id} className="text-sm font-semibold px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{customBusy === c.id ? t('Sending…', '提交中…') : t('Place order', '下单')}</button>
+                    <button type="button" onClick={() => sendCustom(c)} disabled={customBusy === c.id} className="text-sm font-semibold px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">
+                      {customBusy === c.id ? t('Sending…', '提交中…') : (() => {
+                        const u = c.lines.reduce((n, _, i) => { const p = customLine(c, i); return n + (p.on ? p.qty : 0); }, 0);
+                        return `${t('Place order', '下单')} · ${u.toLocaleString()}`;
+                      })()}
+                    </button>
                     <button type="button" onClick={() => setCustomForm({ id: c.id, kind: c.kind, name: c.name, note: c.note, files: c.files || [], lines: c.lines.map(l => ({ option: l.option, qty: String(l.qty) })) })} className="text-xs font-semibold text-gray-600 hover:text-gray-900">{t('Edit', '修改')}</button>
                     <button type="button" onClick={() => removeCustom(c)} disabled={customBusy === c.id} className="text-xs text-gray-400 hover:text-red-600">{t('Remove', '删除')}</button>
                   </div>
