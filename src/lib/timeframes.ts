@@ -37,14 +37,44 @@ export function timeframeRange(tf: Timeframe | 'custom', dateFrom?: string | nul
 
 // ── Comparison basis ──────────────────────────────────────────────────────
 // 'prior' = the period right before (same length); 'month' = the same dates
-// one month earlier; 'year' = the same dates one year earlier.
-export type CompareMode = 'prior' | 'month' | 'year';
+// one month earlier; 'year' = the same dates one year earlier; 'year_dow' =
+// 52 weeks earlier, so each day lines up with the same weekday last year;
+// 'custom:YYYY-MM-DD:YYYY-MM-DD' = a range the user picked. The custom range
+// travels inside the mode string so every API route that already forwards
+// compare_to supports it without changes.
+export type CompareMode = 'prior' | 'month' | 'year' | 'year_dow' | `custom:${string}`;
+
+const CUSTOM_RE = /^custom:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/;
 
 export function parseCompareMode(v: string | null | undefined): CompareMode {
-  return v === 'month' || v === 'year' ? v : 'prior';
+  if (v === 'month' || v === 'year' || v === 'year_dow') return v;
+  const m = v ? CUSTOM_RE.exec(v) : null;
+  if (m && m[1] <= m[2]) return `custom:${m[1]}:${m[2]}`;
+  return 'prior';
 }
 
-export const COMPARE_LABELS: Record<CompareMode, string> = { prior: 'prior period', month: 'same period last month', year: 'same period last year' };
+/** The custom comparison range carried by a 'custom:from:to' mode, or null. */
+export function customCompareRange(mode: CompareMode): { from: string; to: string } | null {
+  const m = CUSTOM_RE.exec(mode);
+  return m ? { from: m[1], to: m[2] } : null;
+}
+
+export const COMPARE_LABELS: Record<string, string> = { prior: 'prior period', month: 'same period last month', year: 'same period last year', year_dow: 'same weekdays last year' };
+
+/** Human label for a comparison basis ("same weekdays last year", "Nov 1 – Nov 14, 2025"). */
+export function compareLabel(mode: CompareMode): string {
+  const c = customCompareRange(mode);
+  return c ? `${c.from} – ${c.to}` : (COMPARE_LABELS[mode] ?? 'prior period');
+}
+
+/** Short "vs …" label for deltas. */
+export function compareDeltaLabel(mode: CompareMode): string {
+  if (mode === 'month') return 'vs last month';
+  if (mode === 'year') return 'vs last year';
+  if (mode === 'year_dow') return 'vs last year, same weekdays';
+  if (customCompareRange(mode)) return 'vs custom range';
+  return 'vs prior period';
+}
 
 /** Shift a YYYY-MM-DD back by whole months, clamping the day to the target month's length. */
 export function shiftMonths(date: string, months: number): string {
@@ -61,6 +91,10 @@ export function shiftMonths(date: string, months: number): string {
  * before). 'month' and 'year' shift the exact dates back.
  */
 export function priorRangeFor(mode: CompareMode, tf: Timeframe | 'custom', from: string, to: string): { from: string; to: string; label: string } {
+  const custom = customCompareRange(mode);
+  if (custom) return { from: custom.from, to: custom.to, label: `${custom.from} – ${custom.to}` };
+  // 52 weeks back keeps every day on the same weekday as last year.
+  if (mode === 'year_dow') { const f = addDays(from, -364), t = addDays(to, -364); return { from: f, to: t, label: `${f} – ${t}` }; }
   if (mode === 'year') { const f = shiftMonths(from, 12), t = shiftMonths(to, 12); return { from: f, to: t, label: `${f} – ${t}` }; }
   if (mode === 'month') { const f = shiftMonths(from, 1), t = shiftMonths(to, 1); return { from: f, to: t < f ? f : t, label: `${f} – ${t}` }; }
   if (tf === 'last_month' || tf === 'mtd') {

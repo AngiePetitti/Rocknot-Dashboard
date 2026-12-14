@@ -16,7 +16,7 @@ import Card from '@/src/components/ui/Card';
 import TimeframeSelector from '@/src/components/ui/TimeframeSelector';
 import RevenueChart from '@/src/components/charts/RevenueChart';
 import MonthlyHistory from '@/src/components/MonthlyHistory';
-import { timeframeRange as tfRange } from '@/src/lib/timeframes';
+import { timeframeRange as tfRange, parseCompareMode, compareLabel, compareDeltaLabel } from '@/src/lib/timeframes';
 import { effectiveGoals } from '@/src/lib/client';
 import { otherMarketingFor } from '@/src/lib/expenses';
 import CACChart from '@/src/components/charts/CACChart';
@@ -116,9 +116,9 @@ export default function OverviewContent() {
   const dateFrom = searchParams.get('date_from') || '';
   const dateTo = searchParams.get('date_to') || '';
   const compareOn = searchParams.get('compare') === 'true';
-  const compareTo = (['month', 'year'].includes(searchParams.get('compare_to') || '') ? searchParams.get('compare_to') : 'prior') as 'prior' | 'month' | 'year';
-  const compareBasis = compareTo === 'month' ? 'same period last month' : compareTo === 'year' ? 'same period last year' : 'prior period';
-  const deltaLabel = compareTo === 'month' ? 'vs last month' : compareTo === 'year' ? 'vs last year' : 'vs prior period';
+  const compareTo = parseCompareMode(searchParams.get('compare_to'));
+  const compareBasis = compareLabel(compareTo);
+  const deltaLabel = compareDeltaLabel(compareTo);
 
   const [metrics, setMetrics] = useState<LiveMetrics>(EMPTY_METRICS);
   const [revenueData, setRevenueData] = useState<DailyRevenue[]>([]);

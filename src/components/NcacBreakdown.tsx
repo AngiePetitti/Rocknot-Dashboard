@@ -1,5 +1,6 @@
 'use client';
 
+import type { CompareMode } from '@/src/lib/timeframes';
 import { useEffect, useState } from 'react';
 import Card from '@/src/components/ui/Card';
 import { formatCurrency } from '@/src/lib/utils';
@@ -10,7 +11,7 @@ import type { NcacData, NcacPlatform } from '@/src/lib/ncac';
  * platform's de-duplicated spend; new customers are Shopify first-time buyers
  * whose order carried that platform's UTM tag or came from its site.
  */
-export default function NcacBreakdown({ tf, dateFrom, dateTo, compare, compareTo, targetCac }: { tf: string; dateFrom?: string; dateTo?: string; compare?: boolean; compareTo?: 'prior' | 'month' | 'year'; targetCac: number }) {
+export default function NcacBreakdown({ tf, dateFrom, dateTo, compare, compareTo, targetCac }: { tf: string; dateFrom?: string; dateTo?: string; compare?: boolean; compareTo?: CompareMode; targetCac: number }) {
   const [data, setData] = useState<NcacData | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {

@@ -4,6 +4,7 @@ import { useRouter, useSearchParams, usePathname } from 'next/navigation';
 import { useState, useRef, useEffect } from 'react';
 import { TIMEFRAMES } from '@/src/lib/utils';
 import { useClient } from '@/src/components/ClientProvider';
+import { parseCompareMode, customCompareRange, compareLabel, type CompareMode } from '@/src/lib/timeframes';
 
 export default function TimeframeSelector() {
   const router = useRouter();
@@ -12,11 +13,16 @@ export default function TimeframeSelector() {
   // Kailee P only: whole-month quick pick, an empty "To" so both dates are
   // deliberate, and the day count. Other clients keep the original panel.
   const monthPick = useClient().id === 'kaileep';
+  // Kailee P only (Airin's ask): compare to last year matched by weekday, or
+  // to any range she picks.
+  const compareExtras = monthPick;
   const current = searchParams.get('tf') || '30d';
   const dateFrom = searchParams.get('date_from') || '';
   const dateTo = searchParams.get('date_to') || '';
   const compareOn = searchParams.get('compare') === 'true';
-  const compareTo = (['prior', 'month', 'year'].includes(searchParams.get('compare_to') || '') ? searchParams.get('compare_to') : 'prior') as 'prior' | 'month' | 'year';
+  const compareTo: CompareMode = parseCompareMode(searchParams.get('compare_to'));
+  const customCompare = customCompareRange(compareTo);
+  const compareIsCustom = customCompare !== null;
 
   const [showCustom, setShowCustom] = useState(current === 'custom');
   // "To" starts empty on purpose: defaulting it to today meant picking a
@@ -26,6 +32,9 @@ export default function TimeframeSelector() {
   const [to, setTo] = useState(dateTo || (monthPick ? '' : getTodayStr()));
   const [month, setMonth] = useState(dateFrom && dateTo && dateFrom.slice(0, 7) === dateTo.slice(0, 7) ? dateFrom.slice(0, 7) : '');
   const [compare, setCompare] = useState(compareOn);
+  const [showCompareCustom, setShowCompareCustom] = useState(false);
+  const [cmpFrom, setCmpFrom] = useState(customCompare?.from || '');
+  const [cmpTo, setCmpTo] = useState(customCompare?.to || '');
   const panelRef = useRef<HTMLDivElement>(null);
 
   function getTodayStr() {
@@ -84,12 +93,20 @@ export default function TimeframeSelector() {
 
   // Comparison basis: the period right before, the same dates last month, or
   // the same dates last year. Turning a basis on also turns compare on.
-  function handleCompareTo(mode: 'prior' | 'month' | 'year') {
+  function handleCompareTo(mode: CompareMode) {
     setCompare(true);
+    setShowCompareCustom(false);
     const params = new URLSearchParams(searchParams.toString());
     params.set('compare', 'true');
     if (mode === 'prior') params.delete('compare_to'); else params.set('compare_to', mode);
     router.push(`${pathname}?${params.toString()}`);
+  }
+
+  // Custom comparison range: picked in its own small panel, applied as
+  // compare_to=custom:from:to so every API that forwards compare_to gets it.
+  function handleCompareCustomApply() {
+    if (!cmpFrom || !cmpTo || cmpTo < cmpFrom) return;
+    handleCompareTo(`custom:${cmpFrom}:${cmpTo}`);
   }
 
   // Calculate what the prior period label would be
@@ -154,19 +171,65 @@ export default function TimeframeSelector() {
             <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-transform ${compare ? 'translate-x-4' : 'translate-x-0.5'}`} />
           </div>
           <span className="text-xs text-gray-500 font-medium whitespace-nowrap">
-            Compare to {compareTo === 'prior' ? priorPeriodLabel().toLowerCase() : compareTo === 'month' ? 'last month' : 'last year'}
+            Compare to {compareTo === 'prior' ? priorPeriodLabel().toLowerCase() : compareTo === 'month' ? 'last month' : compareTo === 'year' ? 'last year' : compareLabel(compareTo)}
           </span>
         </label>
         <div className="inline-flex items-center rounded-lg bg-gray-100 p-0.5">
-          {([['prior', 'Prior period', 'Prior'], ['month', 'Month over month', 'MoM'], ['year', 'Year over year', 'YoY']] as const).map(([mode, label, short]) => (
+          {([
+            ['prior', 'Prior period', 'Prior'],
+            ['month', 'Month over month', 'MoM'],
+            ['year', 'Year over year', 'YoY'],
+            ...(compareExtras ? [['year_dow', 'Last year, same weekdays', 'YoY wkday']] as const : []),
+          ] as ReadonlyArray<readonly [CompareMode, string, string]>).map(([mode, label, short]) => (
             <button key={mode} type="button" onClick={() => handleCompareTo(mode)} title={label}
               className={`px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap transition-colors ${compare && compareTo === mode ? 'bg-white text-violet-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
               <span className="sm:hidden">{short}</span>
               <span className="hidden sm:inline">{label}</span>
             </button>
           ))}
+          {compareExtras && (
+            <button type="button" onClick={() => setShowCompareCustom(v => !v)} title="Compare to a range you pick"
+              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap transition-colors ${(compare && compareIsCustom) || showCompareCustom ? 'bg-white text-violet-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
+              Custom
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Custom comparison range panel (Kailee P) */}
+      {compareExtras && showCompareCustom && (
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2 sm:gap-3 bg-white border border-gray-200 rounded-xl p-3 shadow-md w-full sm:w-auto">
+          <span className="text-xs text-gray-500 font-medium sm:pb-2">Compare to</span>
+          <div className="flex flex-col gap-1">
+            <label className="text-xs text-gray-400 font-medium">From</label>
+            <input
+              type="date"
+              value={cmpFrom}
+              max={cmpTo || getTodayStr()}
+              onChange={e => setCmpFrom(e.target.value)}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1.5 text-gray-700 focus:outline-none focus:ring-2 focus:ring-violet-300"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-xs text-gray-400 font-medium">To</label>
+            <input
+              type="date"
+              value={cmpTo}
+              min={cmpFrom}
+              max={getTodayStr()}
+              onChange={e => setCmpTo(e.target.value)}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1.5 text-gray-700 focus:outline-none focus:ring-2 focus:ring-violet-300"
+            />
+          </div>
+          <button
+            onClick={handleCompareCustomApply}
+            disabled={!cmpFrom || !cmpTo || cmpTo < cmpFrom}
+            className="px-4 py-1.5 bg-violet-400 text-white text-xs font-semibold rounded-lg hover:bg-violet-500 disabled:opacity-40 transition-colors"
+          >
+            Apply
+          </button>
+        </div>
+      )}
 
       {/* Custom date range panel */}
       {showCustom && (
