@@ -624,16 +624,27 @@ export async function GET(request: NextRequest) {
   const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
   const yesterdayStr = addDays(todayStr, -1);
 
+  // The comparison period runs concurrently with the current one and gets
+  // whatever time is left of the function's budget: a year-to-date request
+  // with "vs last year" is two full-year reads, and run one after the other
+  // they overran Vercel's 60 s limit and took the whole Overview down. If
+  // the prior period is not back in time it is dropped, never the page.
+  const started = Date.now();
+  const PRIOR_BUDGET_MS = 45_000;
+  const priorWithinBudget = <T,>(p: Promise<T>): Promise<T | null> => {
+    const left = PRIOR_BUDGET_MS - (Date.now() - started);
+    if (left <= 0) return Promise.resolve(null);
+    return Promise.race([p, new Promise<null>(resolve => setTimeout(() => resolve(null), left))]);
+  };
+
   if (usesDirectData()) {
     // No Windsor for this client's sales/ads: build the Overview from Shopify + Meta directly.
     try {
       const cur = isCustom && dateFrom && dateTo ? { date_from: dateFrom, date_to: dateTo } : buildCurrentParams(tf, todayStr, yesterdayStr);
       // lite=1: totals only (the Overview's forecast) — skips the customer split.
       const lite = searchParams.get('lite') === '1';
-      const current = await directPeriod(cur.date_from, cur.date_to, lite);
-      let priorPeriod = null, priorLabel = '';
+      let pr: { from: string; to: string; label: string } | null = null;
       if (withCompare) {
-        let pr: { from: string; to: string; label: string };
         if (compareMode !== 'prior') {
           const r = priorRangeFor(compareMode, isCustom ? 'custom' : tf, cur.date_from, cur.date_to);
           pr = { from: r.from, to: r.to, label: r.label };
@@ -645,10 +656,20 @@ export async function GET(request: NextRequest) {
           const p = buildPriorParams(tf, todayStr, yesterdayStr);
           pr = { from: p.params.date_from, to: p.params.date_to, label: p.label };
         }
-        const prior = await directPeriod(pr.from, pr.to);
-        const m = prior.metrics;
-        priorPeriod = { totalRevenue: m.totalRevenue, totalAdSpend: m.totalAdSpend, totalOrders: m.totalOrders, aov: m.aov, mer: m.mer, metaSpend: m.metaSpend, googleSpend: m.googleSpend, newCustomers: m.newCustomers, returningCustomers: m.returningCustomers };
-        priorLabel = pr.label;
+      }
+      // Prior period in flight alongside the current one (see priorWithinBudget).
+      const priorPromise = pr ? directPeriod(pr.from, pr.to).catch(() => null) : Promise.resolve(null);
+      const current = await directPeriod(cur.date_from, cur.date_to, lite);
+      let priorPeriod = null, priorLabel = '', priorError: string | null = null;
+      if (pr) {
+        const prior = await priorWithinBudget(priorPromise);
+        if (prior) {
+          const m = prior.metrics;
+          priorPeriod = { totalRevenue: m.totalRevenue, totalAdSpend: m.totalAdSpend, totalOrders: m.totalOrders, aov: m.aov, mer: m.mer, metaSpend: m.metaSpend, googleSpend: m.googleSpend, newCustomers: m.newCustomers, returningCustomers: m.returningCustomers };
+          priorLabel = pr.label;
+        } else {
+          priorError = 'Comparison period did not finish in time';
+        }
       }
       const hasSales = current.metrics.totalRevenue > 0 || current.metrics.totalOrders > 0;
       return NextResponse.json(forPartner({
@@ -662,7 +683,8 @@ export async function GET(request: NextRequest) {
         metrics: current.metrics,
         revenueData: current.revenueData,
         ...(priorPeriod ? { priorPeriod, priorLabel, compareMode } : {}),
-      }, await partnerSession()), { headers: !hasSales ? cacheHeaders(true) : cacheHeaders(cur.date_to >= todayStr, settledEnd(cur.date_to)) });
+        ...(priorError ? { priorError } : {}),
+      }, await partnerSession()), { headers: !hasSales || priorError ? cacheHeaders(true) : cacheHeaders(cur.date_to >= todayStr, settledEnd(cur.date_to)) });
     } catch (err) {
       return NextResponse.json({ source: 'error', error: err instanceof Error ? err.message : 'Unknown error', timeframe: tf, metrics: null, revenueData: [] });
     }
@@ -693,38 +715,40 @@ export async function GET(request: NextRequest) {
     }
     const includesToday = tfRaw === 'today' || (isCustom && dateTo >= todayStr && !trimmedToYesterday);
     if (isBigQueryConfigured() && !debug && !includesToday) {
+      // The comparison must never take the current period down with it: a
+      // prior range before the BigQuery history starts (last November's
+      // year-over-year is November 2024) returns the current numbers alone,
+      // and so does one that is not back within the time budget.
+      let priorRange: { from: string; to: string; label: string } | null = null;
+      if (withCompare) {
+        if (compareMode !== 'prior') {
+          // Same dates one month / one year earlier.
+          priorRange = priorRangeFor(compareMode, isCustom ? 'custom' : tf, currentParams.date_from, currentParams.date_to);
+        } else if (isCustom && dateFrom && dateTo) {
+          const days = Math.round((new Date(dateTo).getTime() - new Date(dateFrom).getTime()) / 86400000) + 1;
+          const priorTo = addDays(dateFrom, -1);
+          const priorFrom = addDays(dateFrom, -days);
+          priorRange = { from: priorFrom, to: priorTo, label: `${priorFrom} – ${priorTo}` };
+        } else {
+          const prior = buildPriorParams(tf, todayStr, yesterdayStr);
+          priorRange = { from: prior.params.date_from, to: prior.params.date_to, label: prior.label };
+        }
+      }
+      const priorPromise = priorRange
+        ? getOverview(priorRange.from, priorRange.to).then(p => ({ metrics: p.metrics, error: null as string | null })).catch((e: unknown) => ({ metrics: null, error: e instanceof Error ? e.message : String(e) }))
+        : Promise.resolve(null);
       const overview = await getOverview(currentParams.date_from, currentParams.date_to);
 
       let bqPrior = null;
       let bqPriorLabel = '';
       let priorError: string | null = null;
-      if (withCompare) {
-        // The comparison must never take the current period down with it: a
-        // prior range before the BigQuery history starts (last November's
-        // year-over-year is November 2024) returns the current numbers alone.
-        try {
-          if (compareMode !== 'prior') {
-            // Same dates one month / one year earlier.
-            const pr = priorRangeFor(compareMode, isCustom ? 'custom' : tf, currentParams.date_from, currentParams.date_to);
-            const p = await getOverview(pr.from, pr.to);
-            bqPrior = p.metrics;
-            bqPriorLabel = pr.label;
-          } else if (isCustom && dateFrom && dateTo) {
-            const days = Math.round((new Date(dateTo).getTime() - new Date(dateFrom).getTime()) / 86400000) + 1;
-            const priorTo = addDays(dateFrom, -1);
-            const priorFrom = addDays(dateFrom, -days);
-            const p = await getOverview(priorFrom, priorTo);
-            bqPrior = p.metrics;
-            bqPriorLabel = `${priorFrom} – ${priorTo}`;
-          } else {
-            const prior = buildPriorParams(tf, todayStr, yesterdayStr);
-            const p = await getOverview(prior.params.date_from, prior.params.date_to);
-            bqPrior = p.metrics;
-            bqPriorLabel = prior.label;
-          }
-        } catch (e) {
-          priorError = e instanceof Error ? e.message : String(e);
-          bqPrior = null;
+      if (priorRange) {
+        const prior = await priorWithinBudget(priorPromise);
+        if (prior?.metrics) {
+          bqPrior = prior.metrics;
+          bqPriorLabel = priorRange.label;
+        } else {
+          priorError = prior?.error ?? 'Comparison period did not finish in time';
         }
       }
 
@@ -750,7 +774,7 @@ export async function GET(request: NextRequest) {
         ...(trimmedToYesterday ? { dataLag: true, latestAvailableDate: yesterdayStr } : {}),
         ...(bqPrior ? { priorPeriod: bqPrior, priorLabel: bqPriorLabel, compareMode } : {}),
         ...(priorError ? { priorError } : {}),
-      }, await partnerSession()), { headers: suspect ? cacheHeaders(true) : cacheHeaders(false, settledEnd(currentParams.date_to)) });
+      }, await partnerSession()), { headers: suspect || priorError ? cacheHeaders(true) : cacheHeaders(false, settledEnd(currentParams.date_to)) });
     }
 
     if (debug) {
