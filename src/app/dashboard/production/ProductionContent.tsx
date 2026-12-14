@@ -84,7 +84,7 @@ interface Group {
   daysLeft: number; // days of stock on the length closest to running out (0 = sold out; Infinity = nothing selling)
 }
 
-interface CustomItem { id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; files?: RefFile[]; addedBy: string; addedAt: string }
+interface CustomItem { id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; files?: RefFile[]; addedBy: string; addedAt: string; group?: string }
 interface CustomDraft { files: RefFile[]; id?: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: string }[] }
 
 function Picker<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { v: T; l: string }[]; onChange: (v: T) => void }) {
@@ -1123,9 +1123,26 @@ export default function ProductionContent({ factory = false }: { factory?: boole
             </div>
           )}
 
-          {custom.length > 0 && (
-            <div className="mt-3 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-              {custom.map(c => (
+          {custom.length > 0 && (() => {
+            // Cards filed under their launch collection, in the order the
+            // collections first appear; loose cards (no collection) last.
+            const order: string[] = [];
+            for (const c of custom) { const g = c.group || ''; if (g && !order.includes(g)) order.push(g); }
+            const groupsOut: [string, CustomItem[]][] = [
+              ...order.map(g => [g, custom.filter(c => (c.group || '') === g)] as [string, CustomItem[]]),
+              ...(custom.some(c => !c.group) ? [['', custom.filter(c => !c.group)] as [string, CustomItem[]]] : []),
+            ];
+            return groupsOut.map(([g, cards]) => (
+            <div key={g || 'loose'} className="mt-4">
+              {g && (
+                <div className="flex items-baseline gap-2 mb-2">
+                  <h4 className="text-sm font-bold text-violet-800">{g.split(' — ')[0]}</h4>
+                  {g.includes(' — ') && <span className="text-[11px] text-gray-500">{g.split(' — ').slice(1).join(' — ')}</span>}
+                  <span className="text-[11px] font-bold rounded-full px-1.5 py-0.5 bg-violet-100 text-violet-700">{cards.length}</span>
+                </div>
+              )}
+            <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+              {cards.map(c => (
                 <article key={c.id} className="border border-gray-200 rounded-xl p-3 flex flex-col gap-2">
                   <div className="flex items-start gap-2">
                     <span className={`shrink-0 text-[11px] font-bold rounded-full px-2 py-0.5 ${c.kind === 'sample' ? 'bg-sky-100 text-sky-800' : 'bg-violet-100 text-violet-700'}`}>{c.kind === 'sample' ? t('Sample', '样品') : t('New arrival', '新品')}</span>
@@ -1166,7 +1183,9 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                 </article>
               ))}
             </div>
-          )}
+            </div>
+            ));
+          })()}
         </fieldset>
         </>)}
 

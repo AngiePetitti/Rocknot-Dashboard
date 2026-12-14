@@ -42,7 +42,7 @@ function readAttachments(v: unknown): Record<string, RefFile[]> {
   return out;
 }
 
-interface CustomItem { files: RefFile[]; id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; addedBy: string; addedAt: string }
+interface CustomItem { files: RefFile[]; id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; addedBy: string; addedAt: string; /** Launch collection the card sits under (e.g. "Sandstone"). */ group?: string }
 
 function readCustom(v: unknown): CustomItem[] {
   if (!Array.isArray(v)) return [];
@@ -54,7 +54,8 @@ function readCustom(v: unknown): CustomItem[] {
       .filter(l => l.qty > 0).slice(0, 30);
     if (lines.length === 0) continue;
     out.push({ id: c.id, kind: c.kind === 'sample' ? 'sample' : 'new', name: c.name.trim().slice(0, 120), note: typeof c.note === 'string' ? c.note.trim().slice(0, 300) : '', lines, files: readFiles(c.files),
-      addedBy: typeof c.addedBy === 'string' ? c.addedBy : '', addedAt: typeof c.addedAt === 'string' ? c.addedAt : '' });
+      addedBy: typeof c.addedBy === 'string' ? c.addedBy : '', addedAt: typeof c.addedAt === 'string' ? c.addedAt : '',
+      group: typeof c.group === 'string' ? c.group.trim().slice(0, 80) : '' });
   }
   return out;
 }
@@ -72,55 +73,74 @@ function readSeasonal(v: unknown): Record<string, Season> {
 }
 
 // The 2027 factory order (ROCKNOT_2027_Factory_Order.pdf, Dec 14 2026):
-// replaces the hand-typed new arrivals once, grouped per Angie — Edge straps
-// together, Sandstone together, Rose together, Aqua together.
-const F27 = (id: string, name: string, note: string, lines: [string, number][]): CustomItem => ({
-  id: `f27_${id}`, kind: 'new', name, note, files: [], addedBy: '2027 factory order', addedAt: '2026-12-14',
+// one card PER PRODUCT (straps and bags go to different factories), each
+// filed under its launch collection via `group`.
+const F27 = (id: string, group: string, name: string, note: string, lines: [string, number][]): CustomItem => ({
+  id: `f27b_${id}`, kind: 'new', name, note, group, files: [], addedBy: '2027 factory order', addedAt: '2026-12-14',
   lines: lines.map(([option, qty]) => ({ option, qty })),
 });
+const G_HOODIE = 'Zip-Up Hoodie — ship Tue Jan 12 (Air) · launch Fri Jan 29';
+const G_EDGE = 'Edge Straps — ship Tue Jan 19 (Air) · launch Fri Feb 5';
+const G_SASHA = 'Sasha — ship Fri Jan 22 (Air) · launch Fri Feb 12';
+const G_DANIELLA = 'Daniella — ship Fri Jan 22 (Air) · launch Fri Feb 26';
+const G_STRAW = 'Straw — ship Fri Feb 26 (Boat) · launch Fri Apr 9';
+const G_SAND = 'Sandstone — ship Tue Mar 2 (Air) · launch Fri Mar 19';
+const G_ROSE = 'Cherry Blossom (Rose) — ship Fri Mar 12 (Boat) · launch Fri Apr 23';
+const G_AQUA = 'Aqua — ship Fri Apr 9 (Boat) · launch Fri May 21';
 const FACTORY_2027: CustomItem[] = [
-  F27('hoodie', 'Zip-Up Hoodie', 'Ship by Tue Jan 12 · Air · Launch Fri Jan 29 · 2,000 units. Off-white is the new color — the line to trim to play it safer. String colors: confirm.', [
-    ['Black · Small', 480], ['Black · Medium', 445], ['Black · Large', 190], ['Black · Extra large', 85],
-    ['Off-white · Small', 320], ['Off-white · Medium', 295], ['Off-white · Large', 130], ['Off-white · Extra large', 55],
+  F27('hoodie_black', G_HOODIE, 'Zip-up hoodie — Black', 'Size mix follows Statement Strings hoodie sales since October. String colors: confirm.', [
+    ['Small', 480], ['Medium', 445], ['Large', 190], ['Extra large', 85],
   ]),
-  F27('edge', 'Edge Straps', 'Ship by Tue Jan 19 · Air · Launch Fri Feb 5. Gunmetal is optional (half the Crystal order) — confirm before ordering. Chocolate matches the Crystal/black order and launches Feb 26.', [
-    ['Gunmetal, black leather · 20"', 100], ['Gunmetal, black leather · 36"', 125], ['Gunmetal, black leather · 46"', 125], ['Gunmetal, black leather · 50"', 75],
-    ['Chocolate rhinestones, chocolate leather · 20"', 200], ['Chocolate rhinestones, chocolate leather · 36"', 250], ['Chocolate rhinestones, chocolate leather · 46"', 250], ['Chocolate rhinestones, chocolate leather · 50"', 150],
+  F27('hoodie_offwhite', G_HOODIE, 'Zip-up hoodie — Off-white', 'New color — the line to trim to play it safer. String colors: confirm.', [
+    ['Small', 320], ['Medium', 295], ['Large', 130], ['Extra large', 55],
   ]),
-  F27('sasha', 'Sasha', 'Ship by Fri Jan 22 · Air · Launch Fri Feb 12. Zipper styles go after zipper approval; totes after sample approval.', [
-    ['Sasha 2.0 zipper · Champagne Bubbles', 450], ['Sasha 2.0 zipper · Pink', 340], ['Sasha 2.0 zipper · Gunmetal', 100], ['Sasha 2.0 zipper · Antique Gold', 100],
-    ['Sasha small tote · Crystal', 300], ['Sasha large tote · Crystal', 100],
+  F27('edge_gunmetal', G_EDGE, 'Edge — Gunmetal with black leather', 'Optional. Half the Crystal order. Confirm before ordering.', [
+    ['20"', 100], ['36"', 125], ['46"', 125], ['50"', 75],
   ]),
-  F27('daniella', 'Daniella', 'Ship by Fri Jan 22 · Air · Launch Fri Feb 26 with the chocolate Edge strap. Factory minimum 100.', [
-    ['Larger, genuine leather · Brown', 100],
+  F27('edge_chocolate', G_EDGE, 'Edge — Chocolate rhinestones with chocolate leather', 'Matches the Crystal with black leather order. Launches Feb 26.', [
+    ['20"', 200], ['36"', 250], ['46"', 250], ['50"', 150],
   ]),
-  F27('straw', 'Straw', 'Ship by Fri Feb 26 · Boat · Launch Fri Apr 9 · 1,150 units.', [
-    ['Shilo crochet, new interior · Tan', 450], ['Shilo crochet, new interior · Black', 120],
-    ['Zuma straw tote · Tan', 230], ['Zuma straw tote · Black', 150], ['Straw bag · Chocolate', 200],
+  F27('sasha_zipper', G_SASHA, 'Sasha 2.0, zipper', 'Order after zipper approval.', [
+    ['Champagne Bubbles', 450], ['Pink', 340], ['Gunmetal', 100], ['Antique Gold', 100],
   ]),
-  F27('sandstone', 'Sandstone Collection', 'Ship by Tue Mar 2 · Air · Launch Fri Mar 19 · 3,415 units. Sized to 2x the Chocolate launch.', [
-    ['Magnum Crown · 30"', 100], ['Magnum Crown · 46"', 80], ['Magnum Crown · 50"', 40],
-    ['Chain · 30"', 285], ['Chain · 46"', 280], ['Chain · 50"', 255],
-    ['Petite Crown · 30"', 135], ['Petite Crown · 46"', 215], ['Petite Crown · 50"', 150],
-    ['Twin · 30"', 135], ['Twin · 46"', 100], ['Twin · 50"', 150],
-    ['Swing · one length', 250], ['Ozzie · one length', 250],
-    ['Duo #211 · Sage', 100], ['Hezi · Taupe', 300], ['Ori, suede · Taupe', 390], ['Ori · Tan', 100], ['RO Sling · White', 100],
+  F27('sasha_tote_s', G_SASHA, 'Sasha small tote — Crystal', 'Samples being approved.', [['Crystal', 300]]),
+  F27('sasha_tote_l', G_SASHA, 'Sasha large tote — Crystal', 'Samples being approved.', [['Crystal', 100]]),
+  F27('daniella', G_DANIELLA, 'Daniella bag, larger, genuine leather — Brown', 'Factory minimum 100. Launches Feb 26 with the chocolate Edge strap.', [['Brown', 100]]),
+  F27('shilo', G_STRAW, 'Shilo crochet, new interior', '', [['Tan', 450], ['Black', 120]]),
+  F27('zuma', G_STRAW, 'Zuma straw tote', '', [['Tan', 230], ['Black', 150]]),
+  F27('strawbag', G_STRAW, 'Straw bag — Chocolate', '', [['Chocolate', 200]]),
+  F27('sand_magnum', G_SAND, 'Magnum Crown — Sandstone', '', [['30"', 100], ['46"', 80], ['50"', 40]]),
+  F27('sand_chain', G_SAND, 'Chain — Sandstone', '', [['30"', 285], ['46"', 280], ['50"', 255]]),
+  F27('sand_petite', G_SAND, 'Petite Crown — Sandstone', '', [['30"', 135], ['46"', 215], ['50"', 150]]),
+  F27('sand_twin', G_SAND, 'Twin — Sandstone', '', [['30"', 135], ['46"', 100], ['50"', 150]]),
+  F27('sand_swing', G_SAND, 'Swing — Sandstone', '', [['One length', 250]]),
+  F27('sand_ozzie', G_SAND, 'Ozzie — Sandstone', '', [['One length', 250]]),
+  F27('sand_duo211', G_SAND, 'Duo #211 — Sage', '', [['Sage', 100]]),
+  F27('sand_hezi', G_SAND, 'Hezi — Taupe', '', [['Taupe', 300]]),
+  F27('sand_ori_suede', G_SAND, 'Ori, suede — Taupe', '', [['Taupe', 390]]),
+  F27('sand_ori_tan', G_SAND, 'Ori — Tan', '', [['Tan', 100]]),
+  F27('sand_rosling', G_SAND, 'RO Sling — White', '', [['White', 100]]),
+  F27('rose_chain', G_ROSE, 'Chain — Rose', '', [['30"', 285], ['46"', 280], ['50"', 255]]),
+  F27('rose_petite', G_ROSE, 'Petite Crown — Rose', '', [['30"', 135], ['46"', 215], ['50"', 150]]),
+  F27('rose_magnum', G_ROSE, 'Magnum Crown — Rose', '', [['30"', 100], ['46"', 80], ['50"', 40]]),
+  F27('rose_swing', G_ROSE, 'Swing — Rose', '', [['One length', 250]]),
+  F27('rose_ozzie', G_ROSE, 'Ozzie — Rose', '', [['One length', 250]]),
+  F27('rose_duo110', G_ROSE, 'Duo #110 — Rose', '', [['Rose', 80]]),
+  F27('rose_fia', G_ROSE, 'Fia, suede — Rose', '', [['Rose', 150]]),
+  F27('rose_maya', G_ROSE, 'Maya phone bag, rhinestone — Rose', '', [['Rose', 120]]),
+  F27('rose_noa', G_ROSE, 'Noa — Rose', '', [['Rose', 80]]),
+  F27('rose_gali', G_ROSE, 'Gali chain top — Rose', 'Size split set by Angie.', [
+    ['Small', 150], ['Medium', 150], ['Large', 75], ['Extra large', 75],
   ]),
-  F27('rose', 'Cherry Blossom (Rose)', 'Ship by Fri Mar 12 · Boat · Launch Fri Apr 23 · 2,920 units. Gali size split set by Angie.', [
-    ['Chain · 30"', 285], ['Chain · 46"', 280], ['Chain · 50"', 255],
-    ['Petite Crown · 30"', 135], ['Petite Crown · 46"', 215], ['Petite Crown · 50"', 150],
-    ['Magnum Crown · 30"', 100], ['Magnum Crown · 46"', 80], ['Magnum Crown · 50"', 40],
-    ['Swing · one length', 250], ['Ozzie · one length', 250],
-    ['Duo #110 · Rose', 80], ['Fia, suede · Rose', 150], ['Maya phone bag, rhinestone · Rose', 120], ['Noa · Rose', 80],
-    ['Gali chain top · Small', 150], ['Gali chain top · Medium', 150], ['Gali chain top · Large', 75], ['Gali chain top · Extra large', 75],
-  ]),
-  F27('aqua', 'Aqua', 'Ship by Fri Apr 9 · Boat · Launch Fri May 21 · 500 units. Test color — stays small until early sales.', [
-    ['Chain · 30"', 40], ['Chain · 46"', 35], ['Chain · 50"', 35],
-    ['Petite Crown · 30"', 20], ['Petite Crown · 46"', 35], ['Petite Crown · 50"', 15],
-    ['Magnum Crown · 30"', 20], ['Magnum Crown · 46"', 15],
-    ['Twin · 30"', 20], ['Twin · 46"', 15], ['Ozzie · one length', 45],
-    ['Fia #83 · Aqua', 90], ['Dalia · Aqua', 25], ['Duo #339 · Aqua', 55], ['New Hezi · Aqua', 35],
-  ]),
+  F27('aqua_chain', G_AQUA, 'Chain — Aqua', '', [['30"', 40], ['46"', 35], ['50"', 35]]),
+  F27('aqua_petite', G_AQUA, 'Petite Crown — Aqua', '', [['30"', 20], ['46"', 35], ['50"', 15]]),
+  F27('aqua_magnum', G_AQUA, 'Magnum Crown — Aqua', '', [['30"', 20], ['46"', 15]]),
+  F27('aqua_twin', G_AQUA, 'Twin — Aqua', '', [['30"', 20], ['46"', 15]]),
+  F27('aqua_ozzie', G_AQUA, 'Ozzie — Aqua', '', [['One length', 45]]),
+  F27('aqua_fia83', G_AQUA, 'Fia #83 — Aqua', '', [['Aqua', 90]]),
+  F27('aqua_dalia', G_AQUA, 'Dalia — Aqua', '', [['Aqua', 25]]),
+  F27('aqua_duo339', G_AQUA, 'Duo #339 — Aqua', '', [['Aqua', 55]]),
+  F27('aqua_hezi', G_AQUA, 'New Hezi — Aqua', '', [['Aqua', 35]]),
 ];
 
 async function load(): Promise<BoardMeta> {
@@ -151,9 +171,14 @@ async function load(): Promise<BoardMeta> {
 // One-time swap (per Angie, Dec 14 2026): drop the hand-typed new arrivals
 // and put in the 2027 factory order, grouped by drop/color. Samples stay.
 async function applyFactory2027(meta: BoardMeta): Promise<void> {
-  if (getClient().id !== 'rocknot' || meta.factory2027Imported) return;
-  meta.custom = [...meta.custom.filter(c => c.kind !== 'new'), ...FACTORY_2027];
-  meta.factory2027Imported = '2026-12-14';
+  if (getClient().id !== 'rocknot' || meta.factory2027Imported === 'v2') return;
+  // First run clears the hand-typed new arrivals; a v1 → v2 run replaces only
+  // the cards the v1 import created (ids f27_*), keeping anything added since.
+  meta.custom = [
+    ...meta.custom.filter(c => (meta.factory2027Imported ? !c.id.startsWith('f27_') : c.kind !== 'new')),
+    ...FACTORY_2027,
+  ];
+  meta.factory2027Imported = 'v2';
   await saveDoc(DOC, JSON.stringify(meta));
 }
 
