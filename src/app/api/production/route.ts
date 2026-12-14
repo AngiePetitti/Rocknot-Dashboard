@@ -174,12 +174,18 @@ async function load(): Promise<BoardMeta> {
 // and put in the 2027 factory order, grouped by drop/color. Samples stay.
 async function applyFactory2027(meta: BoardMeta): Promise<void> {
   if (getClient().id !== 'rocknot' || meta.factory2027Imported === 'v4') return;
-  // First run clears the hand-typed new arrivals; later runs replace only the
-  // cards an earlier import created (ids f27*), keeping anything added since.
-  meta.custom = [
-    ...meta.custom.filter(c => (meta.factory2027Imported ? !c.id.startsWith('f27') : c.kind !== 'new')),
-    ...FACTORY_2027,
-  ];
+  if (meta.factory2027Imported === 'v3') {
+    // v3 → v4 only moves Daniella under the Edge collection. No re-import:
+    // edits made to the cards since v3 (quantities, photos) are kept.
+    meta.custom = meta.custom.map(c => c.id === 'f27b_daniella' ? { ...c, group: G_EDGE } : c);
+  } else {
+    // First run clears the hand-typed new arrivals; an older import's cards
+    // (ids f27*) are replaced, keeping anything added since.
+    meta.custom = [
+      ...meta.custom.filter(c => (meta.factory2027Imported ? !c.id.startsWith('f27') : c.kind !== 'new')),
+      ...FACTORY_2027,
+    ];
+  }
   meta.factory2027Imported = 'v4';
   await saveDoc(DOC, JSON.stringify(meta));
 }
