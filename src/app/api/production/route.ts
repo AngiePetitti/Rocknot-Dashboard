@@ -94,6 +94,9 @@ const FACTORY_2027: CustomItem[] = [
   F27('hoodie_offwhite', G_HOODIE, 'Zip-up hoodie — Off-white', 'New color — the line to trim to play it safer. String colors: confirm.', [
     ['Small', 320], ['Medium', 295], ['Large', 130], ['Extra large', 55],
   ]),
+  F27('edge_crystal', G_EDGE, 'Edge — Crystal with black leather', 'Already ordered Dec 4 (850 total) — only order again if more are needed.', [
+    ['20"', 200], ['36"', 250], ['46"', 250], ['50"', 150],
+  ]),
   F27('edge_gunmetal', G_EDGE, 'Edge — Gunmetal with black leather', 'Optional. Half the Crystal order. Confirm before ordering.', [
     ['20"', 100], ['36"', 125], ['46"', 125], ['50"', 75],
   ]),
@@ -171,14 +174,14 @@ async function load(): Promise<BoardMeta> {
 // One-time swap (per Angie, Dec 14 2026): drop the hand-typed new arrivals
 // and put in the 2027 factory order, grouped by drop/color. Samples stay.
 async function applyFactory2027(meta: BoardMeta): Promise<void> {
-  if (getClient().id !== 'rocknot' || meta.factory2027Imported === 'v2') return;
-  // First run clears the hand-typed new arrivals; a v1 → v2 run replaces only
-  // the cards the v1 import created (ids f27_*), keeping anything added since.
+  if (getClient().id !== 'rocknot' || meta.factory2027Imported === 'v3') return;
+  // First run clears the hand-typed new arrivals; later runs replace only the
+  // cards an earlier import created (ids f27*), keeping anything added since.
   meta.custom = [
-    ...meta.custom.filter(c => (meta.factory2027Imported ? !c.id.startsWith('f27_') : c.kind !== 'new')),
+    ...meta.custom.filter(c => (meta.factory2027Imported ? !c.id.startsWith('f27') : c.kind !== 'new')),
     ...FACTORY_2027,
   ];
-  meta.factory2027Imported = 'v2';
+  meta.factory2027Imported = 'v3';
   await saveDoc(DOC, JSON.stringify(meta));
 }
 

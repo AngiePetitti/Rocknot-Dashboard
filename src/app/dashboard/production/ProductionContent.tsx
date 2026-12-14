@@ -85,7 +85,7 @@ interface Group {
 }
 
 interface CustomItem { id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; files?: RefFile[]; addedBy: string; addedAt: string; group?: string }
-interface CustomDraft { files: RefFile[]; id?: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: string }[] }
+interface CustomDraft { files: RefFile[]; id?: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: string }[]; group?: string }
 
 function Picker<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { v: T; l: string }[]; onChange: (v: T) => void }) {
   return (
@@ -138,6 +138,12 @@ export default function ProductionContent({ factory = false }: { factory?: boole
   // New arrivals and samples: not in Shopify yet, so they are added by hand.
   const [custom, setCustom] = useState<CustomItem[]>([]);
   const [customForm, setCustomForm] = useState<CustomDraft | null>(null);
+  // The form lives at the top of the section; opening it from a card far
+  // down the page must bring it on screen or Edit looks like it does nothing.
+  const customFormOpen = !!customForm;
+  useEffect(() => {
+    if (customFormOpen) setTimeout(() => document.querySelector('[data-custom-form]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+  }, [customFormOpen]);
   const [customBusy, setCustomBusy] = useState('');
   const [showNew, setShowNew] = useState(false);
   // Says where an order went after it is placed, with a button to go there.
@@ -536,7 +542,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     const lines = customForm.lines.map(l => ({ option: l.option.trim(), qty: Math.max(0, Math.round(Number(l.qty) || 0)) })).filter(l => l.qty > 0);
     if (!customForm.name.trim() || lines.length === 0) { setError('Add a name and at least one quantity.'); return; }
     setCustomBusy('form'); setError('');
-    if (await postCustom({ custom: { id: customForm.id, kind: customForm.kind, name: customForm.name, note: customForm.note, lines, files: customForm.files } })) setCustomForm(null);
+    if (await postCustom({ custom: { id: customForm.id, kind: customForm.kind, name: customForm.name, note: customForm.note, group: customForm.group || '', lines, files: customForm.files } })) setCustomForm(null);
     setCustomBusy('');
   }
   async function clearAllCustom(kind: 'new' | 'sample') {
@@ -570,7 +576,11 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     if (!picked.length) { setError(t('Tick at least one option to order.', '请至少勾选一个款式。')); return; }
     setCustomBusy(c.id); setError('');
     try {
-      const product = `[${c.kind === 'sample' ? 'Sample 样品' : 'New 新品'}] ${c.name}${c.note ? ` · ${c.note}` : ''}`;
+      // The collection name rides on the PO, so everything from one launch
+      // (Sandstone, Rose, Aqua, ...) stays together in the factory queue and
+      // is findable with the board search.
+      const coll = (c.group || '').split(' — ')[0].trim();
+      const product = `[${c.kind === 'sample' ? 'Sample 样品' : 'New 新品'}]${coll ? ` [${coll}]` : ''} ${c.name}${c.note ? ` · ${c.note}` : ''}`;
       const res = await fetch('/api/reorders', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ lines: picked.map(x => ({ product, variant: x.l.option, qty: x.p.qty })), orderedDate: todayPst() }),
@@ -1073,6 +1083,13 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                   <input value={customForm.name} onChange={e => setCustomForm({ ...customForm, name: e.target.value })} maxLength={120} placeholder="e.g. Beaded Phone Strap"
                     className="mt-1 block w-full text-sm font-normal border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-300" />
                 </label>
+                <label className="text-xs font-semibold text-gray-600 flex-1 min-w-[200px]">{t('Collection (optional)', '系列（可不填）')}
+                  <input value={customForm.group || ''} onChange={e => setCustomForm({ ...customForm, group: e.target.value })} maxLength={80} list="custom-collections" placeholder={t('e.g. Sandstone', '例如 Sandstone')}
+                    className="mt-1 block w-full text-sm font-normal border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-300" />
+                  <datalist id="custom-collections">
+                    {Array.from(new Set(custom.map(c => c.group || '').filter(Boolean))).map(g => <option key={g} value={g} />)}
+                  </datalist>
+                </label>
               </div>
               <div>
                 <p className="text-xs font-semibold text-gray-600 mb-1">{t('Colors or options, and how many of each', '颜色或款式，以及各自数量')}</p>
@@ -1177,7 +1194,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                         return `${t('Place order', '下单')} · ${u.toLocaleString()}`;
                       })()}
                     </button>
-                    <button type="button" onClick={() => setCustomForm({ id: c.id, kind: c.kind, name: c.name, note: c.note, files: c.files || [], lines: c.lines.map(l => ({ option: l.option, qty: String(l.qty) })) })} className="text-xs font-semibold text-gray-600 hover:text-gray-900">{t('Edit', '修改')}</button>
+                    <button type="button" onClick={() => setCustomForm({ id: c.id, kind: c.kind, name: c.name, note: c.note, group: c.group || '', files: c.files || [], lines: c.lines.map(l => ({ option: l.option, qty: String(l.qty) })) })} className="text-xs font-semibold text-gray-600 hover:text-gray-900">{t('Edit', '修改')}</button>
                     <button type="button" onClick={() => removeCustom(c)} disabled={customBusy === c.id} className="text-xs text-gray-400 hover:text-red-600">{t('Remove', '删除')}</button>
                   </div>
                 </article>
