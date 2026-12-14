@@ -42,7 +42,7 @@ function readAttachments(v: unknown): Record<string, RefFile[]> {
   return out;
 }
 
-interface CustomItem { files: RefFile[]; id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; addedBy: string; addedAt: string; /** Launch collection the card sits under (e.g. "Sandstone"). */ group?: string }
+interface CustomItem { files: RefFile[]; id: string; kind: 'new' | 'sample'; name: string; note: string; lines: { option: string; qty: number }[]; addedBy: string; addedAt: string; /** Launch collection the card sits under (e.g. "Sandstone"). */ group?: string; /** Set when it was ordered through the Summer factory thread, e.g. "2026-12-14 · orly". */ summer?: string }
 
 function readCustom(v: unknown): CustomItem[] {
   if (!Array.isArray(v)) return [];
@@ -55,7 +55,7 @@ function readCustom(v: unknown): CustomItem[] {
     if (lines.length === 0) continue;
     out.push({ id: c.id, kind: c.kind === 'sample' ? 'sample' : 'new', name: c.name.trim().slice(0, 120), note: typeof c.note === 'string' ? c.note.trim().slice(0, 300) : '', lines, files: readFiles(c.files),
       addedBy: typeof c.addedBy === 'string' ? c.addedBy : '', addedAt: typeof c.addedAt === 'string' ? c.addedAt : '',
-      group: typeof c.group === 'string' ? c.group.trim().slice(0, 80) : '' });
+      group: typeof c.group === 'string' ? c.group.trim().slice(0, 80) : '', summer: typeof c.summer === 'string' ? c.summer.trim().slice(0, 60) : '' });
   }
   return out;
 }
@@ -207,7 +207,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Storage not configured' }, { status: 500 });
-  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; clearCustomKind?: string; queueOrder?: unknown; attachKey?: string; files?: unknown; needLegacy?: { product?: string; variant?: string; qty?: number }[]; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string; legacyIdx?: unknown };
+  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; clearCustomKind?: string; summerCustom?: { id?: string; on?: boolean }; queueOrder?: unknown; attachKey?: string; files?: unknown; needLegacy?: { product?: string; variant?: string; qty?: number }[]; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string; legacyIdx?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -287,6 +287,14 @@ export async function POST(req: NextRequest) {
       if (files.length) meta.attachments[body.attachKey] = files; else delete meta.attachments[body.attachKey];
     } else if (Array.isArray(body.queueOrder)) {
       meta.queueOrder = body.queueOrder.filter((p): p is string => typeof p === 'string' && p.length < 300).slice(0, 500);
+    } else if (body.summerCustom && typeof body.summerCustom === 'object' && typeof body.summerCustom.id === 'string') {
+      // Mark a bag as ordered through the Summer factory (a separate thread),
+      // so the team sees it is handled without a PO on this board.
+      const session = authConfigured() ? await getServerSession(authOptions) : null;
+      const who = session?.user?.email?.split('@')[0] || '';
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+      const sid = body.summerCustom.id;
+      meta.custom = meta.custom.map(c => c.id === sid ? { ...c, summer: body.summerCustom!.on ? `${today}${who ? ` · ${who}` : ''}` : '' } : c);
     } else if (typeof body.clearCustomKind === 'string' && (body.clearCustomKind === 'new' || body.clearCustomKind === 'sample')) {
       meta.custom = meta.custom.filter(c => c.kind !== body.clearCustomKind);
     } else if (typeof body.removeCustom === 'string' && body.removeCustom) {
