@@ -1209,7 +1209,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                     </button>
                     <button type="button" onClick={() => setCustomForm({ id: c.id, kind: c.kind, name: c.name, note: c.note, group: c.group || '', files: c.files || [], lines: c.lines.map(l => ({ option: l.option, qty: String(l.qty) })) })} className="text-xs font-semibold text-gray-600 hover:text-gray-900">{t('Edit', '修改')}</button>
                     <button type="button" onClick={() => removeCustom(c)} disabled={customBusy === c.id} className="text-xs text-gray-400 hover:text-red-600">{t('Remove', '删除')}</button>
-                    {c.summer ? (
+                    {!/strap|chain\b|crown|twin\b|swing|ozzie|edge\b|hoodie|chain top|\btop\b/i.test(c.name) && (c.summer ? (
                       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-800 bg-green-50 border border-green-200 rounded-full px-2.5 py-1">
                         ✓ {t('Ordered with Summer', '已跟 Summer 下单')} · {c.summer}
                         <button type="button" onClick={async () => { setCustomBusy(c.id); await postCustom({ summerCustom: { id: c.id, on: false } }); setCustomBusy(''); }} disabled={customBusy === c.id}
@@ -1219,7 +1219,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                       <button type="button" disabled={customBusy === c.id}
                         onClick={async () => { setCustomBusy(c.id); await postCustom({ summerCustom: { id: c.id, on: true } }); setCustomBusy(''); }}
                         className="text-xs font-semibold px-2.5 py-1 rounded-lg border border-amber-300 text-amber-800 hover:bg-amber-50 disabled:opacity-50">{t('Ordered with Summer', '已跟 Summer 下单')}</button>
-                    )}
+                    ))}
                   </div>
                 </article>
               ))}
