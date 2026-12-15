@@ -439,9 +439,14 @@ export default function ProductionContent({ factory = false }: { factory?: boole
   const setPick = (key: string, p: { on?: boolean; qty?: number }) => setPicks(prev => ({ ...prev, [key]: { ...prev[key], ...p } }));
 
   // ── Actions ──
+  const savingRef = useRef(false);
   async function createRun(g: Group) {
     const lines = g.rows.filter(r => isOn(r) && qtyOf(r) > 0).map(r => ({ product: r.product, variant: r.variant, qty: qtyOf(r) }));
     if (lines.length === 0) return;
+    // A fast double tap can fire twice before the button greys out, which
+    // logged the same order twice; the ref blocks the second one at once.
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSavingGroup(g.key); setError('');
     try {
       const res = await fetch('/api/reorders', {
@@ -455,7 +460,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
       setPlaced({ name: g.product, tab: (stageByGroup[g.key] || 'ordered') === 'ordered' ? 'factory' : 'making' });
       loadReorders();
     } catch { setError('Could not save the order. Check your connection and try again.'); }
-    finally { setSavingGroup(null); }
+    finally { setSavingGroup(null); savingRef.current = false; }
   }
 
   async function updateRun(ids: string[], patch: RunPatch & { qtys?: Record<string, number> }) {
