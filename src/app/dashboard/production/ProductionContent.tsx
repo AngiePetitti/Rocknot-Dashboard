@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Header from '@/src/components/Header';
 import { useClient } from '@/src/components/ClientProvider';
 import LegacyImport from './LegacyImport';
+import PackingImport from './PackingImport';
 import { LEGACY_ORDERS, matchLegacy } from '@/src/lib/legacyOrders';
 import { RunStages, Photo, Lightbox, toRuns, clean, todayPst, plusDays, shortDate, zhDate, Line, RunPatch, RefFile, RefFiles, SHIP_METHODS } from '@/src/components/production/RunCards';
 
@@ -927,6 +928,9 @@ export default function ProductionContent({ factory = false }: { factory?: boole
       {/* ── Step 4: being made, then on its way ── */}
       {tab === 'making' && (
         <section aria-label="In production and shipping">
+          {canPlan === true && !factory && (
+            <PackingImport lines={openReorders.filter(r => r.stage !== 'pending')} factoryNames={factoryNames} clean={clean} today={todayPst()} onDone={loadReorders} />
+          )}
           <RunStages runs={runs} show={['production', 'shipped']} mode={factory ? 'factory' : 'team'} imageFor={imageFor} filesFor={p => attachments[clean(p)] || []} onAddFiles={canPlan !== false ? addRunFiles : undefined} onRemoveFile={canPlan !== false ? removeRunFile : undefined} factoryNames={factoryNames}
             onUpdate={updateRun} onRemove={removeRun} onZoom={setZoom} brand={client.name} lineNote={lineNote} bilingual={zh} canPlan={canPlan !== false} />
           {receivedRuns.length > 0 && (
