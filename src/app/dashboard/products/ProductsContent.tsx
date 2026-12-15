@@ -8,6 +8,7 @@ import Header from '@/src/components/Header';
 import Card from '@/src/components/ui/Card';
 import MetricCard from '@/src/components/ui/MetricCard';
 import TimeframeSelector from '@/src/components/ui/TimeframeSelector';
+import { getClientId } from '@/src/lib/client';
 import {
   BarChart,
   Bar,
@@ -40,6 +41,140 @@ function WrappedNameTick(props: { x?: number; y?: number; payload?: { value?: st
         <tspan key={i} x={x} dy={i === 0 ? 4 - (shown.length - 1) * 5.5 : 11}>{l}</tspan>
       ))}
     </text>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Core products: the styles that sold EVERY month across the last 2 years
+// (Dec 2024 – Nov 2026, ShopifyQL month-by-month analysis), not just at launch.
+// "months" = months with meaningful sales out of 24. Static — refreshed when
+// the analysis is re-run.
+// ─────────────────────────────────────────────────────────────────────────────
+interface CoreItem {
+  name: string;
+  colors: string;     // the colors that actually carry the style
+  lengths?: string;   // best-selling lengths / sizes, best first
+  months: number;     // months active out of 24
+  net2y: number;      // 2-year net sales ($)
+  note?: string;
+}
+const CORE_GROUPS: { group: string; accent: string; items: CoreItem[] }[] = [
+  {
+    group: 'Straps',
+    accent: '#c4b5fd',
+    items: [
+      { name: 'PETITE CROWN', colors: 'Crystal · Champagne Bubbles · Gunmetal · Jet Black', lengths: '46" crossbody → 30" shoulder → 50"', months: 23, net2y: 229000, note: 'Crystal alone sold 23 of 24 months — the single most consistent product in the store.' },
+      { name: 'TRANSFORMER', colors: 'Crystal · Champagne Bubbles', lengths: 'Adjustable (one size)', months: 13, net2y: 161500 },
+      { name: 'SWING', colors: 'Champagne Bubbles · Crystal · Confetti', lengths: 'One size', months: 20, net2y: 94000 },
+      { name: 'CHAIN', colors: 'Champagne Bubbles · Crystal · Chocolate · Confetti', lengths: '46" crossbody → 30" shoulder → 50"', months: 14, net2y: 82000 },
+      { name: 'SPIRAL (phone/purse)', colors: 'Champagne Bubbles · Crystal · Confetti · Jet', lengths: '46" crossbody → 50"', months: 14, net2y: 68500 },
+      { name: 'LINK (strap/necklace)', colors: 'Petite Gold · Magnum Gold', lengths: '3-pack → 16" → 20"', months: 13, net2y: 68700 },
+      { name: 'ETERNITY', colors: 'Confetti · Chocolate · Crystal · Midnight', lengths: 'One size', months: 14, net2y: 99600 },
+      { name: 'TWIN', colors: 'Crystal · Champagne Bubbles · Gunmetal', lengths: '46" crossbody → 30" shoulder', months: 16, net2y: 45500 },
+      { name: 'LACE', colors: 'Chocolate · Crystal · Amber · Jet', lengths: '30" shoulder → 20" → 46"', months: 12, net2y: 80000 },
+      { name: 'MAGNUM CROWN', colors: 'Crystal · Champagne Bubbles', lengths: '46" crossbody → 30" shoulder', months: 12, net2y: 36300 },
+      { name: 'EDGE', colors: 'Gunmetal/Camo', lengths: '36" shoulder', months: 9, net2y: 31300, note: 'Newer style — consistent every month since launch.' },
+    ],
+  },
+  {
+    group: 'Jewelry',
+    accent: '#f9a8d4',
+    items: [
+      { name: 'CRYSTAL KNOT Necklace', colors: 'Crystal · Champagne Bubbles · Gunmetal', lengths: '13" (+5" extender) → 16"', months: 16, net2y: 118300, note: '1,450+ orders on Crystal alone — the #1 jewelry piece.' },
+      { name: 'Multi Strand Necklace', colors: 'Crystal · Champagne Bubbles · Gunmetal', lengths: '15.5" → 20"', months: 20, net2y: 153700 },
+      { name: 'Celestial Trio Necklace Set', colors: 'Crystal', lengths: '14"/20"/26" → 17"/23"/29"', months: 13, net2y: 52700 },
+      { name: 'Knot Bracelet Set', colors: 'Crystal', lengths: '6"/6.5" → 7"', months: 14, net2y: 34300 },
+      { name: 'Multi Strand Cuff', colors: 'Champagne Bubbles · Crystal', lengths: '7" → 6.5" → 7.5"', months: 10, net2y: 46600 },
+      { name: 'Petite & Magnum Hoops', colors: 'Crystal/Silver · Champagne Bubbles', months: 10, net2y: 37600 },
+    ],
+  },
+  {
+    group: 'Handbags',
+    accent: '#fde68a',
+    items: [
+      { name: 'ORI Hobo', colors: 'Black · Tan · Off White', months: 17, net2y: 145700, note: 'Black is the steadiest; all 3 colors sell year-round.' },
+      { name: 'Hezi', colors: 'Black · Metallic Silver', months: 17, net2y: 100700 },
+      { name: 'Eden Clutch', colors: 'Crystal · Champagne Bubbles', months: 11, net2y: 69200 },
+      { name: 'MAYA', colors: 'Crystal', months: 10, net2y: 41000 },
+    ],
+  },
+  {
+    group: 'Accessories',
+    accent: '#86efac',
+    items: [
+      { name: 'PHONEPACK Set', colors: 'Multi', months: 12, net2y: 43600 },
+    ],
+  },
+  {
+    group: 'Apparel',
+    accent: '#93c5fd',
+    items: [
+      { name: 'Gali Chain Top', colors: 'Champagne Bubbles · Crystal', months: 7, net2y: 268000, note: 'Huge launch ($268K in 7 months) but launch-driven, not a steady monthly seller. Apparel overall is the smallest category (~$108K/2yr excluding Gali).' },
+    ],
+  },
+];
+
+function CoreProductsSection() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card accentColor="#fdba74" className="mt-6">
+      <button onClick={() => setOpen(o => !o)} className="w-full flex items-center justify-between text-left">
+        <div>
+          <h2 className="text-sm font-bold text-gray-700">⭐ Core Products — 2-Year Consistent Sellers</h2>
+          <p className="text-xs text-gray-400 mt-0.5">The styles that sell every month (Dec 2024 – Nov 2026), not just at launch — with their winning colors &amp; lengths</p>
+        </div>
+        <span className="text-violet-500 text-lg font-bold ml-3">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <div className="mt-4 space-y-5">
+          <p className="text-[11px] text-gray-500 bg-orange-50 border border-orange-100 rounded-lg px-3 py-2">
+            Core colors across the whole line: <b>Crystal</b>, <b>Champagne Bubbles</b>, <b>Gunmetal</b>, <b>Jet Black</b> (bags: <b>Black</b>, <b>Tan</b>, <b>Metallic Silver</b>). &ldquo;Months&rdquo; = months with meaningful sales out of the last 24.
+          </p>
+          {CORE_GROUPS.map(g => (
+            <div key={g.group}>
+              <div className="flex items-center gap-2 mb-2">
+                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: g.accent }} />
+                <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wide">{g.group}</h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-[10px] text-gray-400 uppercase">
+                      <th className="text-left font-semibold pb-1 pr-3">Style</th>
+                      <th className="text-left font-semibold pb-1 pr-3">Core colors</th>
+                      <th className="text-left font-semibold pb-1 pr-3">Best lengths / sizes</th>
+                      <th className="text-right font-semibold pb-1 pr-3">Months</th>
+                      <th className="text-right font-semibold pb-1">2-yr net</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {g.items.map(it => (
+                      <React.Fragment key={it.name}>
+                        <tr className="border-t border-gray-50">
+                          <td className="py-1.5 pr-3 font-semibold text-gray-800 whitespace-nowrap">{it.name}</td>
+                          <td className="py-1.5 pr-3 text-gray-600">{it.colors}</td>
+                          <td className="py-1.5 pr-3 text-gray-600">{it.lengths || '—'}</td>
+                          <td className="py-1.5 pr-3 text-right">
+                            <span className={`font-bold ${it.months >= 16 ? 'text-green-600' : it.months >= 12 ? 'text-gray-700' : 'text-amber-600'}`}>{it.months}</span>
+                            <span className="text-gray-400">/24</span>
+                          </td>
+                          <td className="py-1.5 text-right font-semibold text-gray-800 whitespace-nowrap">{formatCurrency(it.net2y, true)}</td>
+                        </tr>
+                        {it.note && (
+                          <tr>
+                            <td colSpan={5} className="pb-1.5 text-[10px] text-violet-500 italic">↳ {it.note}</td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -337,6 +472,9 @@ export default function ProductsContent() {
           </div>
         </Card>
       )}
+
+      {/* ── Core products (Rocknot only) ── */}
+      {getClientId() === 'rocknot' && <CoreProductsSection />}
     </div>
   );
 }
