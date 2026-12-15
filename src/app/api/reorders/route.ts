@@ -2,14 +2,26 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions, authConfigured } from '@/src/lib/auth';
 import { boardAccess } from '@/src/lib/boardAccess';
-import { shipReorders, getReorders, addReorder, addReorders, updateReorder, updateReorders, deleteReorder, isChatStoreConfigured, REORDER_STAGES, ReorderStage, ReorderPatch } from '@/src/lib/chatStore';
+import { shipReorders, getReorders, addReorder, addReorders, updateReorder, updateReorders, deleteReorder, deleteReordersByIds, isChatStoreConfigured, REORDER_STAGES, ReorderStage, ReorderPatch } from '@/src/lib/chatStore';
 
 export const dynamic = 'force-dynamic';
+
+// One-time cleanup (Dec 15 2026): the Heather Grey hoodie PO was submitted
+// twice 40s apart, making two identical shipped runs. The second run's id —
+// unique to that double-click — is dropped on sight; once deleted this never
+// matches again.
+const DUPLICATE_RUN = 'run_mxp3u9au';
 
 export async function GET() {
   if (!isChatStoreConfigured()) return NextResponse.json({ configured: false, reorders: [] });
   try {
-    return NextResponse.json({ configured: true, reorders: await getReorders() });
+    let reorders = await getReorders();
+    const dup = reorders.filter(r => r.po === DUPLICATE_RUN).map(r => r.id);
+    if (dup.length) {
+      await deleteReordersByIds(dup);
+      reorders = reorders.filter(r => r.po !== DUPLICATE_RUN);
+    }
+    return NextResponse.json({ configured: true, reorders });
   } catch (err) {
     return NextResponse.json({ error: String(err instanceof Error ? err.message : err) }, { status: 500 });
   }
@@ -49,6 +61,18 @@ export async function POST(req: NextRequest) {
     const at = (body as { stage?: string }).stage;
     const stage = at === 'production' || at === 'shipped' ? at : 'ordered' as const;
     try {
+      // Double-click guard: if an identical run (same lines, same day) already
+      // exists, return it instead of logging the order twice.
+      const lineKey = (l: { product: string; variant: string; qty: number }) => `${l.product}\u0000${l.variant}\u0000${l.qty}`;
+      const wanted = lines.map(lineKey).sort().join('\n');
+      const existing = await getReorders().catch(() => []);
+      const byPo = new Map<string, typeof existing>();
+      for (const r of existing) { if (r.po && r.orderedDate === orderedDate && r.status === 'open') byPo.set(r.po, [...(byPo.get(r.po) || []), r]); }
+      for (const [runPo, rows] of Array.from(byPo.entries())) {
+        if (rows.map(lineKey).sort().join('\n') === wanted) {
+          return NextResponse.json({ ok: true, po: runPo, reorders: rows, duplicate: true });
+        }
+      }
       const reorders = await addReorders(lines.map(l => ({ ...l, orderedDate, orderedBy, eta, po, stage, approvedBy: orderedBy, stageDate: today })));
       return NextResponse.json({ ok: true, po, reorders });
     } catch (err) {

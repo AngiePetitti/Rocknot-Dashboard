@@ -445,10 +445,16 @@ export async function updateReorder(id: string, patch: ReorderPatch): Promise<vo
 }
 
 export async function deleteReorder(id: string): Promise<void> {
+  return deleteReordersByIds([id]);
+}
+
+/** Remove several PO lines in one rewrite (used to drop a whole duplicated run). */
+export async function deleteReordersByIds(ids: string[]): Promise<void> {
   const sheetId = await getChatSheetId(false);
   if (!sheetId) return;
+  const gone = new Set(ids);
   const data = await api(`/${sheetId}/values/${REORDER_RANGE}`) as { values?: string[][] };
-  const rows = (data.values || []).filter(r => (r[0] || '').trim() !== id).map(padRow);
+  const rows = (data.values || []).filter(r => !gone.has((r[0] || '').trim())).map(padRow);
   await api(`/${sheetId}/values/${REORDER_RANGE}:clear`, { method: 'POST', body: '{}' });
   if (rows.length) {
     await api(`/${sheetId}/values/${REORDERS_TAB}!A2?valueInputOption=RAW`, {
