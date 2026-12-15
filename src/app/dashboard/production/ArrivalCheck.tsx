@@ -25,6 +25,8 @@ export default function ArrivalCheck({ lines, normKey, onDone }: {
   const [days, setDays] = useState(90);
   const [off, setOff] = useState<Record<string, boolean>>({});
   const [done, setDone] = useState('');
+  // Pieces arrived, typed by the person, per line id (overrides what Shopify suggests).
+  const [amt, setAmt] = useState<Record<string, string>>({});
 
   // Each stock increase is used once: the oldest order for that product
   // option takes it first, and only increases dated on or after the order.
@@ -48,7 +50,12 @@ export default function ArrivalCheck({ lines, normKey, onDone }: {
     }).sort((a, b) => ({ yes: 0, part: 1, no: 2 }[a.state] - { yes: 0, part: 1, no: 2 }[b.state]) || a.line.product.localeCompare(b.line.product));
   }, [stockIn, lines, normKey]);
 
-  const ticked = found.filter(f => (f.state === 'yes' ? !off[f.line.id] : off[f.line.id] === false));
+  // How many pieces of a line count as arrived: what was typed, else what Shopify shows.
+  const arrived = (f: Found) => amt[f.line.id] !== undefined && amt[f.line.id] !== ''
+    ? Math.max(0, Math.min(f.line.qty, Math.round(Number(amt[f.line.id]) || 0)))
+    : f.state === 'yes' ? f.line.qty : f.got;
+  const isOn = (f: Found) => (f.state === 'yes' ? !off[f.line.id] : off[f.line.id] === false) && arrived(f) > 0;
+  const ticked = found.filter(isOn);
   const count = (s: Found['state']) => found.filter(f => f.state === s).length;
 
   async function check() {
@@ -57,7 +64,7 @@ export default function ArrivalCheck({ lines, normKey, onDone }: {
       const res = await fetch('/api/production/arrivals', { cache: 'no-store' });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || !d?.ok) throw new Error(d?.error || 'Shopify could not be checked. Try again.');
-      setStockIn(d.stockIn || []); setDays(d.days || 90); setOff({});
+      setStockIn(d.stockIn || []); setDays(d.days || 90); setOff({}); setAmt({});
     } catch (e) { setError(e instanceof Error ? e.message : 'Shopify could not be checked. Try again.'); }
     setBusy('');
   }
@@ -65,18 +72,18 @@ export default function ArrivalCheck({ lines, normKey, onDone }: {
   async function receive() {
     const ids = ticked.map(f => f.line.id);
     if (ids.length === 0) return;
-    const units = ticked.reduce((s, f) => s + (f.state === 'part' ? f.got : f.line.qty), 0);
+    const units = ticked.reduce((s, f) => s + arrived(f), 0);
     if (!window.confirm(`Mark ${ids.length} order line${ids.length === 1 ? '' : 's'} (${units.toLocaleString()} pieces) as received?`)) return;
     setError(''); setBusy('Marking orders received…');
     try {
       // An order that only partly arrived is split first: the part Shopify
       // shows is received, the rest stays open as shipped. One order at a time.
       const groups = new Map<string, Found[]>();
-      ticked.filter(f => f.state === 'part').forEach(f => { const k = `${f.line.po || f.line.orderedDate}|${f.line.product}`; groups.set(k, [...(groups.get(k) || []), f]); });
+      ticked.filter(f => arrived(f) < f.line.qty).forEach(f => { const k = `${f.line.po || f.line.orderedDate}|${f.line.product}`; groups.set(k, [...(groups.get(k) || []), f]); });
       let n = 0;
       for (const g of Array.from(groups.values())) {
         setBusy(`Splitting part arrivals (${++n} of ${groups.size})…`);
-        const r = await fetch('/api/reorders', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'stage', ids: g.map(f => f.line.id), stage: 'shipped', shipQtys: Object.fromEntries(g.map(f => [f.line.id, f.got])) }) });
+        const r = await fetch('/api/reorders', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'stage', ids: g.map(f => f.line.id), stage: 'shipped', shipQtys: Object.fromEntries(g.map(f => [f.line.id, arrived(f)])) }) });
         if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(`${d?.error || 'An order could not be split'}. Some orders may already be updated: check again before retrying`); }
       }
       setBusy('Marking orders received…');
@@ -107,20 +114,23 @@ export default function ArrivalCheck({ lines, normKey, onDone }: {
             <>
               <p className="text-sm text-gray-700 mb-2">
                 Looked at stock added in Shopify over the last {days} days. <b className="text-emerald-700">{count('yes')}</b> look received, <b className="text-amber-700">{count('part')}</b> only in part, <b>{count('no')}</b> show no increase.
-                <span className="block text-xs text-gray-500 mt-0.5">This is a best guess from stock counts, not proof of delivery: a count typed in for another reason looks the same. Untick anything that has not arrived.</span>
+                <span className="block text-xs text-gray-500 mt-0.5">This is a best guess from stock counts, not proof of delivery: a count typed in for another reason looks the same. Untick anything that has not arrived, or type how many pieces arrived if you know the real number.</span>
               </p>
               <div className="flex flex-col gap-1 mb-3 max-h-[28rem] overflow-y-auto">
                 {found.map(f => {
-                  const on = f.state === 'yes' ? !off[f.line.id] : off[f.line.id] === false;
+                  const on = isOn(f); const n = arrived(f);
                   return (
-                    <label key={f.line.id} className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 border rounded-lg px-3 py-2 text-sm ${on ? 'border-emerald-300 bg-emerald-50' : 'border-gray-200 bg-white'}`}>
-                      <input type="checkbox" checked={on} onChange={e => setOff(p => ({ ...p, [f.line.id]: !e.target.checked }))} className="h-4 w-4" />
+                    <div key={f.line.id} className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 border rounded-lg px-3 py-2 text-sm ${on ? 'border-emerald-300 bg-emerald-50' : 'border-gray-200 bg-white'}`}>
+                      <input type="checkbox" aria-label={`Receive ${f.line.product} ${f.line.variant}`} checked={on} disabled={n === 0} onChange={e => setOff(p => ({ ...p, [f.line.id]: !e.target.checked }))} className="h-4 w-4" />
                       <span className="font-semibold text-gray-900 flex-1 min-w-[12rem] break-words">{f.line.product}{f.line.variant ? ` · ${f.line.variant}` : ''}</span>
                       <span className="text-gray-600">{f.line.qty} ordered {fmt(f.line.orderedDate)}</span>
                       <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${badge[f.state][1]}`}>{badge[f.state][0]}{f.state === 'part' ? `: ${f.got} of ${f.line.qty}` : ''}</span>
-                      {f.state === 'part' && <span className="w-full pl-7 text-xs text-amber-800">Tick to receive these {f.got}. The other {f.line.qty - f.got} stay open as shipped.</span>}
+                      <label className="text-xs text-gray-600 flex items-center gap-1.5">Arrived
+                        <input type="number" min={0} max={f.line.qty} value={amt[f.line.id] ?? String(n)} onChange={e => { setAmt(p => ({ ...p, [f.line.id]: e.target.value })); setOff(p => ({ ...p, [f.line.id]: false })); }} className="w-20 border border-gray-300 rounded-md px-2 py-1 text-sm bg-white" />
+                      </label>
+                      {n > 0 && n < f.line.qty && <span className="w-full pl-7 text-xs text-amber-800">{on ? 'Receives' : 'Tick to receive'} these {n}. The other {f.line.qty - n} stay open as shipped.</span>}
                       {f.days.length > 0 && <span className="w-full pl-7 text-xs text-gray-500">Shopify: {f.days.join(', ')}</span>}
-                    </label>
+                    </div>
                   );
                 })}
               </div>
