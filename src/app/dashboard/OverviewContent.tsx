@@ -757,6 +757,19 @@ export default function OverviewContent() {
         </div>
       )}
 
+      {/* Yesterday keeps settling through the morning: Meta reports spend for
+          hours after midnight and Shopify's analytics backfills orders, so MER
+          drifts (usually down) until about noon. Say so instead of letting a
+          moving number look final. */}
+      {tf === 'yesterday' && Number(new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hour12: false })) < 12 && (
+        <div className="flex items-center gap-2 bg-sky-50 border border-sky-200 rounded-xl px-4 py-2.5 mb-4 text-xs text-sky-800">
+          <span>⏳</span>
+          <span>
+            <b>Yesterday is still finalizing.</b> Ad platforms keep reporting yesterday&apos;s spend for a few hours each morning and Shopify finishes counting orders, so revenue, spend and MER can shift until about noon. The afternoon reading is the one to trust.
+          </span>
+        </div>
+      )}
+
       {/* Data lag notice */}
       {dataLag && latestAvailableDate && (
         <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 mb-4 text-xs text-amber-700">
