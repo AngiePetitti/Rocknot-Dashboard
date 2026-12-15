@@ -267,7 +267,26 @@ export async function GET() {
       return m.size ? m : null;
     }).catch(() => null);
 
-    const liveDaysPromise = BOARD ? fetchDaysLive() : Promise.resolve(new Map<string, number>());
+    // "New" must mean new. Shopify's published date resets whenever a listing
+    // is taken down and put back, which made a year-old strap look 7 days old
+    // and blew up its pace. So a product only counts as new if it also had no
+    // real sales in the three months before this 90-day window. If that check
+    // cannot run, nothing is treated as new (plain 90-day pace, never inflated).
+    const soldIn = (since: string, until: string): Promise<Set<string> | null> =>
+      runShopifyQL(`FROM sales SHOW net_items_sold GROUP BY product_title SINCE ${since} UNTIL ${until} ORDER BY net_items_sold DESC LIMIT 2000`)
+        .then(({ rows: ro, cell: co }) => new Set(ro.filter(r => parseFloat(co(r, 'net_items_sold') || '0') >= 3).map(r => priceNorm(co(r, 'product_title') || ''))))
+        .then(set => set.size ? set : null)
+        .catch(() => null);
+    const liveDaysPromise: Promise<Map<string, number>> = !BOARD ? Promise.resolve(new Map<string, number>()) : Promise.all([
+      fetchDaysLive(),
+      soldIn('-180d', '-91d'),   // sold before this 90-day window: not new at all
+      soldIn('-180d', '-31d'),   // sold before the last 30 days: not "new this month"
+    ]).then(([days, before90, before30]) => {
+      if (!before90 || !before30) return new Map<string, number>();
+      before90.forEach(k => days.delete(k));
+      before30.forEach(k => { if ((days.get(k) ?? 99) < 30) days.delete(k); });
+      return days;
+    });
     const [{ rows, cell }, prices, sold30, images, liveDays] = await Promise.all([
       runShopifyQL(
         `FROM inventory
