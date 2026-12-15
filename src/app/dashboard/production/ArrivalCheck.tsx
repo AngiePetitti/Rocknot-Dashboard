@@ -65,16 +65,26 @@ export default function ArrivalCheck({ lines, normKey, onDone }: {
   async function receive() {
     const ids = ticked.map(f => f.line.id);
     if (ids.length === 0) return;
-    const units = ticked.reduce((s, f) => s + f.line.qty, 0);
+    const units = ticked.reduce((s, f) => s + (f.state === 'part' ? f.got : f.line.qty), 0);
     if (!window.confirm(`Mark ${ids.length} order line${ids.length === 1 ? '' : 's'} (${units.toLocaleString()} pieces) as received?`)) return;
     setError(''); setBusy('Marking orders received…');
     try {
+      // An order that only partly arrived is split first: the part Shopify
+      // shows is received, the rest stays open as shipped. One order at a time.
+      const groups = new Map<string, Found[]>();
+      ticked.filter(f => f.state === 'part').forEach(f => { const k = `${f.line.po || f.line.orderedDate}|${f.line.product}`; groups.set(k, [...(groups.get(k) || []), f]); });
+      let n = 0;
+      for (const g of Array.from(groups.values())) {
+        setBusy(`Splitting part arrivals (${++n} of ${groups.size})…`);
+        const r = await fetch('/api/reorders', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'stage', ids: g.map(f => f.line.id), stage: 'shipped', shipQtys: Object.fromEntries(g.map(f => [f.line.id, f.got])) }) });
+        if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(`${d?.error || 'An order could not be split'}. Some orders may already be updated: check again before retrying`); }
+      }
+      setBusy('Marking orders received…');
       const res = await fetch('/api/reorders', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'stage', ids, stage: 'received' }) });
       if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d?.error || 'The orders could not be updated'); }
       setDone(`✓ ${ids.length} order line${ids.length === 1 ? '' : 's'} (${units.toLocaleString()} pieces) marked received. You can undo any of them under "Recently received" below.`);
-      setStockIn(null);
     } catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong. Try again.'); }
-    setBusy('');
+    setBusy(''); setStockIn(null);
     onDone();
   }
 
@@ -108,6 +118,7 @@ export default function ArrivalCheck({ lines, normKey, onDone }: {
                       <span className="font-semibold text-gray-900 flex-1 min-w-[12rem] break-words">{f.line.product}{f.line.variant ? ` · ${f.line.variant}` : ''}</span>
                       <span className="text-gray-600">{f.line.qty} ordered {fmt(f.line.orderedDate)}</span>
                       <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${badge[f.state][1]}`}>{badge[f.state][0]}{f.state === 'part' ? `: ${f.got} of ${f.line.qty}` : ''}</span>
+                      {f.state === 'part' && <span className="w-full pl-7 text-xs text-amber-800">Tick to receive these {f.got}. The other {f.line.qty - f.got} stay open as shipped.</span>}
                       {f.days.length > 0 && <span className="w-full pl-7 text-xs text-gray-500">Shopify: {f.days.join(', ')}</span>}
                     </label>
                   );
