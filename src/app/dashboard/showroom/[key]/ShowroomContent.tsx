@@ -226,6 +226,19 @@ function CommissionCard({ orders, lockRate }: { orders: ShowroomOrder[]; lockRat
     return (!from || d >= from) && (!to || d <= to);
   }), [orders, from, to]);
   const merch = inRange.reduce((s, o) => s + (o.merch || 0), 0);
+  // Quick ranges (Central time, since the showroom is Dallas).
+  const todayCT = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Chicago' }));
+  const iso = (d: Date) => d.toLocaleDateString('en-CA');
+  const presets: Array<{ label: string; from: string; to: string }> = (() => {
+    const t = todayCT();
+    const y = t.getFullYear(), m = t.getMonth();
+    return [
+      { label: 'All time', from: '', to: '' },
+      { label: 'Year to date', from: `${y}-01-01`, to: iso(t) },
+      { label: 'This month', from: iso(new Date(y, m, 1)), to: iso(t) },
+      { label: 'Last month', from: iso(new Date(y, m - 1, 1)), to: iso(new Date(y, m, 0)) },
+    ];
+  })();
   const pct = lockRate ? 15 : Math.max(0, Number(rate) || 0);
   const commission = merch * pct / 100;
   const input = 'text-sm border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-violet-300';
@@ -233,6 +246,20 @@ function CommissionCard({ orders, lockRate }: { orders: ShowroomOrder[]; lockRat
     <Card className="mb-6" accentColor="#c4b5fd">
       <h2 className="text-sm font-bold text-gray-800 mb-1">Commission check</h2>
       <p className="text-xs text-gray-400 mb-3">Merchandise only (no shipping, no tax) for the orders placed in the range, times the rate. Leave the dates empty for all time.</p>
+      <div className="flex flex-wrap gap-1.5 mb-3">
+        {presets.map(p => {
+          const active = from === p.from && to === p.to;
+          return (
+            <button key={p.label} onClick={() => { setFrom(p.from); setTo(p.to); }}
+              className={`text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ${active ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white border-gray-200 text-gray-600 hover:border-violet-300 hover:text-violet-700'}`}>
+              {p.label}
+            </button>
+          );
+        })}
+        {Boolean(from || to) && !presets.some(p => from === p.from && to === p.to) && (
+          <span className="text-xs font-semibold px-3 py-1.5 rounded-full bg-violet-50 text-violet-700">Custom dates</span>
+        )}
+      </div>
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-xs text-gray-500">From<br /><input type="date" value={from} onChange={e => setFrom(e.target.value)} className={input} aria-label="From date" /></label>
         <label className="text-xs text-gray-500">To<br /><input type="date" value={to} onChange={e => setTo(e.target.value)} className={input} aria-label="To date" /></label>
