@@ -84,14 +84,16 @@ export default function MonthlyHistory({ from, to, targetMer, targetCac, targetF
   const [failed, setFailed] = useState(0);
   // Other marketing per month from the budgeting sheet (admin-only endpoint;
   // when it is not available the fully loaded panel simply does not show).
-  const [other, setOther] = useState<Record<string, number>>({});
+  // other = non-ad marketing; fee = the agency management fee, which is paid
+  // marketing (in paid MER and new-customer CAC with the ad spend).
+  const [other, setOther] = useState<Record<string, { other: number; fee: number }>>({});
   const [otherOk, setOtherOk] = useState(false);
   useEffect(() => {
     setRows({}); setFailed(0); setOther({}); setOtherOk(false);
     months.forEach(mo => {
       fetch(`/api/expenses?tf=custom&date_from=${mo.from}&date_to=${mo.to}`, { cache: 'no-store' })
         .then(async r => (r.ok ? r.json() : null))
-        .then(d => { if (d && !d.error && d.range) { setOther(prev => ({ ...prev, [mo.key]: Number(d.range.nonAdMarketing) || 0 })); setOtherOk(true); } })
+        .then(d => { if (d && !d.error && d.range) { setOther(prev => ({ ...prev, [mo.key]: { other: Number(d.range.nonAdMarketing) || 0, fee: Number(d.range.managementFee) || 0 } })); setOtherOk(true); } })
         .catch(() => {});
       cachedJson<{ metrics?: Record<string, number | undefined> }>(`/api/windsor?tf=custom&date_from=${mo.from}&date_to=${mo.to}`, d => {
         const m = d?.metrics; if (!m) return;
@@ -104,21 +106,28 @@ export default function MonthlyHistory({ from, to, targetMer, targetCac, targetF
 
   if (months.length < 1) return null;
   const data = (months.map(mo => rows[mo.key]).filter(Boolean) as MonthPoint[]).map(d => {
-    const o = other[d.month];
-    const fl = o != null && d.newCustomers > 0 ? (d.adSpend + o) / d.newCustomers : null;
+    const rec = other[d.month];
+    const o = rec ? rec.other : undefined;
+    const fee = rec?.fee ?? 0;
+    const paidSpend = d.adSpend + fee;
     const merSales = d.mer != null ? d.mer * d.adSpend : 0;
-    const flMer = o != null && d.adSpend + o > 0 && merSales > 0 ? merSales / (d.adSpend + o) : null;
+    // Paid MER and new-customer CAC carry the month's management fee with the ad spend.
+    const mer = fee > 0 && merSales > 0 ? merSales / paidSpend : d.mer;
+    const ncac = fee > 0 && d.newCustomers > 0 ? paidSpend / d.newCustomers : d.ncac;
+    const fl = o != null && d.newCustomers > 0 ? (paidSpend + o) / d.newCustomers : null;
+    const flMer = o != null && paidSpend + o > 0 && merSales > 0 ? merSales / (paidSpend + o) : null;
     const ly = yoy ? lyRows[d.month] ?? null : null;
     const lyRec = lyOther[d.month];
     const lyO = lyRec ? (lyRec.other > 0 ? lyRec.other : lyRec.total > 0 ? Math.max(0, lyRec.total - (ly?.adSpend ?? 0)) : null) : null;
     const lyFl = ly && lyO != null && (ly.newCustomers ?? 0) > 0 ? ((ly.adSpend ?? 0) + lyO) / (ly.newCustomers ?? 1) : null;
     const lyMerSales = ly && ly.mer != null ? ly.mer * (ly.adSpend ?? 0) : 0;
     const lyFlMer = ly && lyO != null && (ly.adSpend ?? 0) + lyO > 0 && lyMerSales > 0 ? lyMerSales / ((ly.adSpend ?? 0) + lyO) : null;
-    return { ...d, otherMarketing: o ?? null, flCac: fl, flMer, ly: ly ? { ...ly, flCac: lyFl, flMer: lyFlMer } : null };
+    return { ...d, mer, ncac, managementFee: fee, otherMarketing: o ?? null, flCac: fl, flMer, ly: ly ? { ...ly, flCac: lyFl, flMer: lyFlMer } : null };
   });
   const loading = data.length + failed < months.length;
   const skippedStart = from.slice(8) !== '01';
-  const totals = data.reduce((s, d) => ({ revenue: s.revenue + d.revenue, spend: s.spend + d.adSpend, newC: s.newC + d.newCustomers }), { revenue: 0, spend: 0, newC: 0 });
+  const totals = data.reduce((s, d) => ({ revenue: s.revenue + d.revenue, spend: s.spend + d.adSpend, fee: s.fee + d.managementFee, newC: s.newC + d.newCustomers }), { revenue: 0, spend: 0, fee: 0, newC: 0 });
+  const paidTotal = totals.spend + totals.fee;
   return (
     <Card accentColor="#c4b5fd" className="mb-6">
       <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
@@ -131,7 +140,7 @@ export default function MonthlyHistory({ from, to, targetMer, targetCac, targetF
         <div className="flex items-center gap-3">
           {!loading && data.length > 0 && (
             <p className="text-xs text-gray-500 tabular-nums">
-              {formatCurrency(totals.revenue)} revenue · {formatCurrency(totals.spend)} ad spend · MER {totals.spend > 0 ? `${(data.reduce((s, d) => s + (d.mer ?? 0) * d.adSpend, 0) / totals.spend).toFixed(2)}x` : '—'}{totals.newC > 0 ? ` · CAC $${Math.round(totals.spend / totals.newC)}` : ''}
+              {formatCurrency(totals.revenue)} revenue · {formatCurrency(totals.spend)} ad spend{totals.fee > 0 ? ` + ${formatCurrency(totals.fee)} fee` : ''} · MER {paidTotal > 0 ? `${(data.reduce((s, d) => s + (d.mer ?? 0) * (d.adSpend + d.managementFee), 0) / paidTotal).toFixed(2)}x` : '—'}{totals.newC > 0 ? ` · CAC $${Math.round(paidTotal / totals.newC)}` : ''}
             </p>
           )}
           <span className="flex items-center gap-1.5">
@@ -141,7 +150,7 @@ export default function MonthlyHistory({ from, to, targetMer, targetCac, targetF
         </div>
       </div>
       {data.length === 0 ? <p className="text-xs text-gray-400 py-8 text-center">Loading month-by-month history…</p> : <MonthlyHistoryChart data={data} targetMer={targetMer} targetCac={targetCac} targetFullyLoadedMer={targetFullyLoadedMer} showFullyLoaded={otherOk} compareYoY={yoy} compareLabel={cmp === 'month' ? 'Last month' : 'Last year'} />}
-      <p className="text-[11px] text-gray-400 mt-3">Each month on the Overview&apos;s own basis: revenue is total sales, MER uses this dashboard&apos;s MER basis, new-customer CAC is ad spend ÷ Shopify first-time buyers{otherOk ? '; fully loaded MER and CAC add the month\'s other marketing from the budgeting sheet (agency, content, email/SMS, tools, photoshoots, SEO). For last year the sheet holds one marketing total per month, so other marketing is that total minus the ad spend' : ''}. The current month is month to date.{yoy ? ` Grey bars are ${cmp === 'month' ? 'the previous month (same day span for the current month)' : 'the same calendar month last year (same days for the current month)'}; the line under each chart shows the change.` : ''}</p>
+      <p className="text-[11px] text-gray-400 mt-3">Each month on the Overview&apos;s own basis: revenue is total sales, MER uses this dashboard&apos;s MER basis, new-customer CAC is ad spend{totals.fee > 0 ? ' plus the agency management fee' : ''} ÷ Shopify first-time buyers{otherOk ? `; fully loaded MER and CAC add the month's other marketing from the budgeting sheet (${totals.fee > 0 ? '' : 'agency, '}content, email/SMS, tools, photoshoots, SEO). For last year the sheet holds one marketing total per month, so other marketing is that total minus the ad spend` : ''}. The current month is month to date.{yoy ? ` Grey bars are ${cmp === 'month' ? 'the previous month (same day span for the current month)' : 'the same calendar month last year (same days for the current month)'}; the line under each chart shows the change.` : ''}</p>
     </Card>
   );
 }

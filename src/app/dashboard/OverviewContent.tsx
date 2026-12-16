@@ -16,7 +16,7 @@ import Card from '@/src/components/ui/Card';
 import TimeframeSelector from '@/src/components/ui/TimeframeSelector';
 import RevenueChart from '@/src/components/charts/RevenueChart';
 import MonthlyHistory from '@/src/components/MonthlyHistory';
-import { timeframeRange as tfRange, parseCompareMode, compareLabel, compareDeltaLabel } from '@/src/lib/timeframes';
+import { timeframeRange as tfRange, parseCompareMode, compareLabel, compareDeltaLabel, priorRangeFor } from '@/src/lib/timeframes';
 import { effectiveGoals } from '@/src/lib/client';
 import { otherMarketingFor } from '@/src/lib/expenses';
 import CACChart from '@/src/components/charts/CACChart';
@@ -259,6 +259,23 @@ export default function OverviewContent() {
       .then(d => setExpenses(d && !d.error && d.range ? d : null))
       .catch(() => setExpenses(null));
   }, [tfRaw, dateFrom, dateTo]);
+  // The agency's management fee (the sheet's MANAGEMENT FEE row) is PAID
+  // marketing: paid MER, New Customer CAC and paid contribution count it with
+  // live ad spend, and other marketing leaves it out (Airin, Dec 2026). 0 while
+  // the sheet loads or for clients without one, which keeps ads-only figures.
+  const mgmtFee = expenses?.range.managementFee ?? 0;
+  // The same fee for the comparison period, so the MER delta compares like with like.
+  const [priorFee, setPriorFee] = useState<number | null>(null);
+  useEffect(() => {
+    setPriorFee(null);
+    if (!compareOn || !client.finance.expensesSheet || tfRaw === 'today') return;
+    const cur = tfRange(tfRaw as Timeframe | 'custom', dateFrom || null, dateTo || null);
+    const pr = priorRangeFor(compareTo, tfRaw as Timeframe | 'custom', cur.from, cur.to);
+    fetch(`/api/expenses?${new URLSearchParams({ tf: 'custom', date_from: pr.from, date_to: pr.to })}`, { cache: 'no-store' })
+      .then(async r => (r.ok ? r.json() : null))
+      .then(d => setPriorFee(d && !d.error && d.range ? Number(d.range.managementFee) || 0 : 0))
+      .catch(() => setPriorFee(0));
+  }, [tfRaw, dateFrom, dateTo, compareOn, compareTo, client.finance.expensesSheet]);
 
   // Return rate next to paid MER — MER stays on net sales; a returns spike
   // shows here against a trailing baseline instead of reading as a worse MER.
@@ -610,8 +627,13 @@ export default function OverviewContent() {
     comparing: compareOn,
   }), [metrics, priorPeriod, invSnapshot, returnsSnapshot, compareOn]);
 
-  const merColor = metrics.mer >= MER_GOAL ? '#22c55e' : '#ef4444';
-  const merLabel = metrics.mer >= MER_GOAL ? '✓ Above Goal' : '✗ Below Goal';
+  // Paid MER on the same sales basis the API used, with the management fee
+  // added to the spend: sales = mer × ad spend, re-divided by ads + fee.
+  const withFee = (mer: number, adSpend: number, fee: number) => (fee > 0 && adSpend + fee > 0 ? (mer * adSpend) / (adSpend + fee) : mer);
+  const paidMer = withFee(metrics.mer, metrics.totalAdSpend, mgmtFee);
+  const priorPaidMer = priorPeriod ? (mgmtFee > 0 ? (priorFee == null ? null : withFee(priorPeriod.mer, priorPeriod.totalAdSpend, priorFee)) : priorPeriod.mer) : null;
+  const merColor = paidMer >= MER_GOAL ? '#22c55e' : '#ef4444';
+  const merLabel = paidMer >= MER_GOAL ? '✓ Above Goal' : '✗ Below Goal';
   const isLive = isLiveOverviewSource(liveSource);
 
   return (
@@ -849,7 +871,7 @@ export default function OverviewContent() {
         const adS = metrics.adCreditApplied ? (metrics.netAdSpend ?? metrics.totalAdSpend) : metrics.totalAdSpend;
         const other = expenses ? otherMarketingFor(expenses.range, adS) : null;
         const cogsPct = profitBasis?.cogsPct ?? (client.finance.grossMarginPct != null ? 100 - client.finance.grossMarginPct : null);
-        const totalMk = other != null ? adS + other : null;
+        const totalMk = other != null ? adS + mgmtFee + other : null;
         const flMer = totalMk && totalMk > 0 ? netS / totalMk : null;
         const contrib = cogsPct != null && totalMk != null ? contribBase - contribBase * (cogsPct / 100) - totalMk : null;
         const cmPct = contrib != null && contribBase > 0 ? (contrib / contribBase) * 100 : null;
@@ -865,7 +887,7 @@ export default function OverviewContent() {
         const missing7d = health && !health.allOk ? health.platforms.reduce((s, p) => s + (p.status === 'warn' && p.diff !== null && p.diff < 0 ? -p.diff : 0), 0) : 0;
         const viewDays = tfRaw === 'today' || tfRaw === 'yesterday' ? 1 : Math.max(1, revenueData.length);
         const missingSpend = (missing7d / 7) * Math.min(viewDays, 7) * (tfRaw === 'today' ? Math.max(0.2, new Date().getHours() / 24) : 1) + lagGap;
-        const correctedMer = missingSpend > 0 && adS + missingSpend > 0 ? netS / (adS + missingSpend) : null;
+        const correctedMer = missingSpend > 0 && adS + mgmtFee + missingSpend > 0 ? netS / (adS + mgmtFee + missingSpend) : null;
         // Three states when a floor exists: at goal (green), between floor and
         // goal (amber), below floor (red). Two states without one.
         const Badge = ({ value, goal, floor: fl, label }: { value: number | null; goal: number | null; floor?: number | null; label?: string | null }) => {
@@ -891,13 +913,13 @@ export default function OverviewContent() {
             {/* Paid media */}
             <div>
               <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Paid media MER</p>
-              <p className="text-[11px] text-gray-400 mb-1">{salesLabel}{allChannels ? ' (all channels)' : ''} ÷ ad spend. The agency&apos;s number.</p>
+              <p className="text-[11px] text-gray-400 mb-1">{salesLabel}{allChannels ? ' (all channels)' : ''} ÷ {mgmtFee > 0 ? 'ad spend + management fee' : 'ad spend'}. The agency&apos;s number.</p>
               <div className="flex items-end gap-3">
-                <span className="text-5xl sm:text-6xl font-black leading-none" style={{ color: merColor }}>{formatROAS(metrics.mer)}</span>
-                <Badge value={metrics.mer} goal={MER_GOAL} floor={MER_FLOOR} label={goalsNow.merLabel} />
+                <span className="text-5xl sm:text-6xl font-black leading-none" style={{ color: merColor }}>{formatROAS(paidMer)}</span>
+                <Badge value={paidMer} goal={MER_GOAL} floor={MER_FLOOR} label={goalsNow.merLabel} />
               </div>
-              <p className="text-sm text-gray-500 mt-2 tabular-nums">{salesLabel} {formatCurrency(netS)} ÷ ad spend {formatCurrency(adS)}</p>
-              {correctedMer !== null && metrics.mer > 0 && (
+              <p className="text-sm text-gray-500 mt-2 tabular-nums">{salesLabel} {formatCurrency(netS)} ÷ ad spend {formatCurrency(adS)}{mgmtFee > 0 ? ` + management fee ${formatCurrency(mgmtFee)}` : ''}</p>
+              {correctedMer !== null && paidMer > 0 && (
                 <p className="text-[11px] font-semibold text-amber-600 mt-1">⚠ Provisional — {lagNote ? `${lagNote}. ` : ''}About {formatCurrency(missingSpend)} of ad spend is still syncing; with it, MER is likely closer to {correctedMer.toFixed(2)}x.</p>
               )}
               {returnsInfo && returnsInfo.range.ratePct != null && (() => {
@@ -916,7 +938,7 @@ export default function OverviewContent() {
               })()}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2 mt-4 pt-3 border-t border-gray-100">
                 <Stat k="Revenue" v={formatCurrency(metrics.totalRevenue)} />
-                <Stat k="Ad spend" v={formatCurrency(metrics.totalAdSpend)} />
+                <Stat k={mgmtFee > 0 ? 'Ads + fee' : 'Ad spend'} v={formatCurrency(metrics.totalAdSpend + mgmtFee)} />
                 <Stat k="Orders" v={metrics.totalOrders.toLocaleString()} />
                 <Stat k="AOV" v={formatCurrency(metrics.aov)} />
               </div>
@@ -936,7 +958,7 @@ export default function OverviewContent() {
                       <Badge value={flMer} goal={flGoal} floor={flFloor} label={goalsNow.fullyLoadedLabel} />
                     </div>
                     <p className="text-sm text-gray-500 mt-2 tabular-nums">{salesLabel} {formatCurrency(netS)} ÷ total marketing {formatCurrency(totalMk || 0)}</p>
-                    <p className="text-[11px] text-gray-400 tabular-nums">Total marketing = ad spend {formatCurrency(adS)} + other marketing {formatCurrency(other || 0)}</p>
+                    <p className="text-[11px] text-gray-400 tabular-nums">Total marketing = ad spend {formatCurrency(adS)}{mgmtFee > 0 ? ` + management fee ${formatCurrency(mgmtFee)}` : ''} + other marketing {formatCurrency(other || 0)}</p>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2 mt-4 pt-3 border-t border-gray-100">
                       <Stat k="Contribution" v={cmPct != null ? `${cmPct.toFixed(1)}%` : '—'} tone={okCm == null ? undefined : okCm ? '#16a34a' : '#dc2626'} />
                       <Stat k={floor != null ? `Floor ${floor}%` : 'Contribution $'} v={contrib != null ? formatCurrency(contrib) : '—'} />
@@ -961,7 +983,8 @@ export default function OverviewContent() {
                 <li>Paid media MER = {gld ? 'gross sales less discounts' : 'net sales'} ÷ {metrics.adCreditApplied ? 'net ad spend' : 'ad spend'} on every platform{(metrics.adCreditApplied ?? 0) > 0 ? ` (${formatCurrency(metrics.adCreditApplied!)} Snapchat ad credit deducted; gross ${formatCurrency(metrics.totalAdSpend)})` : ''}. Goal {goalsNow.merLabel}{MER_FLOOR != null ? `, floor ${MER_FLOOR}x` : ''} is the agency&apos;s target.</li>
                 {goalsNow.season && <li>Targets shown are for <b>{goalsNow.season.name}</b> ({goalsNow.season.months}), agreed with the client: paid MER {goalsNow.merLabel}{MER_FLOOR != null ? ` (floor ${MER_FLOOR}x)` : ''}{goalsNow.fullyLoadedLabel ? `, fully loaded MER ${goalsNow.fullyLoadedLabel}${flFloor != null ? ` (floor ${flFloor}x)` : ''}` : ''}, new-customer CAC {goalsNow.cacLabel}{CAC_CEILING != null ? ` (ceiling $${CAC_CEILING})` : ''}.{goalsNow.season.posture ? ` ${goalsNow.season.posture}` : ''} The season follows the end date of the selected range.</li>}
                 {returnsInfo && <li>Return rate = refunded sales ÷ gross sales for these days ({formatCurrency(returnsInfo.range.returns)} of {formatCurrency(returnsInfo.range.gross)}){returnsInfo.baseline.ratePct != null ? `; baseline is the ${returnsInfo.baseline.months} full month${returnsInfo.baseline.months === 1 ? '' : 's'} before this period (${returnsInfo.baseline.ratePct}%)` : ''}. Shopify counts a return in the period it is processed, so recent weeks rise as returns land. Paid MER stays on net sales; a jump here is a returns conversation, not a worse MER.</li>}
-                {showLoaded && <li>Fully loaded MER = {gld ? 'gross sales less discounts' : 'net sales'} ÷ (ad spend + other marketing). Other marketing is agency, content, email/SMS, tools, photoshoots, SEO and partnerships from the budgeting sheet, prorated to these days{expenses?.range.includesPlan ? '; the current month is plan until actuals are entered' : ''}. Goal {flGoal ?? '—'}x is the business&apos;s target.</li>}
+                {mgmtFee > 0 && <li>Paid media MER and New Customer CAC count the agency management fee ({formatCurrency(mgmtFee)} for these days, the budgeting sheet&apos;s MANAGEMENT FEE row prorated by day) together with live ad spend, so paid shows its true cost. Other marketing leaves the fee out.</li>}
+                {showLoaded && <li>Fully loaded MER = {gld ? 'gross sales less discounts' : 'net sales'} ÷ (ad spend{mgmtFee > 0 ? ' + management fee' : ''} + other marketing). Other marketing is {mgmtFee > 0 ? '' : 'agency, '}content, email/SMS, tools, photoshoots, SEO and partnerships from the budgeting sheet, prorated to these days{expenses?.range.includesPlan ? '; the current month is plan until actuals are entered' : ''}. Goal {flGoal ?? '—'}x is the business&apos;s target.</li>}
                 {showLoaded && <li>Contribution margin = net sales − cost of goods ({cogsPct ?? '—'}%) − all marketing, as a share of net sales. Floor {floor ?? '—'}%. Rent, non-marketing payroll and other overhead are not included.</li>}
                 {!isPartner && metrics.marketplaces && metrics.marketplaces.length > 0 && metrics.marketplaces.map(m => (
                   <li key={m.key}>{m.label} ({m.orders.toLocaleString()} orders · {formatCurrency(m.netSales)} net) {m.inSales ? 'is included in sales, orders, AOV and MER, not in customers or CAC' : m.inMer ? 'is counted in MER only, not in sales, orders, AOV or customers' : 'is not in any figure on this page'} — see the <Link href={`/dashboard/channel/${m.key}?tf=${tfRaw}`} className="underline">{m.label} tab</Link>.</li>
@@ -1023,21 +1046,21 @@ export default function OverviewContent() {
         {expenses && tfRaw !== 'today' ? (
           <MetricCard
             title="Total Marketing"
-            value={formatCurrency((metrics.netAdSpend ?? metrics.totalAdSpend) + expenses.range.nonAdMarketing)}
-            subtitle={`${formatCurrency(metrics.netAdSpend ?? metrics.totalAdSpend)} ads + ${formatCurrency(expenses.range.nonAdMarketing)} other · ${(metrics.netSales ?? metrics.totalRevenue) > 0 ? ((((metrics.netAdSpend ?? metrics.totalAdSpend) + expenses.range.nonAdMarketing) / (metrics.netSales ?? metrics.totalRevenue)) * 100).toFixed(1) : '—'}% of net sales`}
+            value={formatCurrency((metrics.netAdSpend ?? metrics.totalAdSpend) + mgmtFee + expenses.range.nonAdMarketing)}
+            subtitle={`${formatCurrency(metrics.netAdSpend ?? metrics.totalAdSpend)} ads${mgmtFee > 0 ? ` + ${formatCurrency(mgmtFee)} fee` : ''} + ${formatCurrency(expenses.range.nonAdMarketing)} other · ${(metrics.netSales ?? metrics.totalRevenue) > 0 ? ((((metrics.netAdSpend ?? metrics.totalAdSpend) + mgmtFee + expenses.range.nonAdMarketing) / (metrics.netSales ?? metrics.totalRevenue)) * 100).toFixed(1) : '—'}% of net sales`}
             accentColor="#a5b4fc"
           />
         ) : (
           <MetricCard
             title="Blended MER"
-            value={formatROAS(metrics.mer)}
-            subtitle="Across all platforms"
-            accentColor={metrics.mer >= MER_GOAL ? '#86efac' : '#fca5a5'}
+            value={formatROAS(paidMer)}
+            subtitle={mgmtFee > 0 ? 'Across all platforms, management fee included' : 'Across all platforms'}
+            accentColor={paidMer >= MER_GOAL ? '#86efac' : '#fca5a5'}
             valueColor={merColor}
-            comparison={compareOn && priorPeriod ? { current: metrics.mer, prior: priorPeriod.mer, label: deltaLabel } : undefined}
+            comparison={compareOn && priorPeriod && priorPaidMer != null ? { current: paidMer, prior: priorPaidMer, label: deltaLabel } : undefined}
             trend={!(compareOn && priorPeriod) ? {
-              value: metrics.mer >= MER_GOAL ? `Above ${MER_GOAL}x goal` : `Below ${MER_GOAL}x goal`,
-              positive: metrics.mer >= MER_GOAL,
+              value: paidMer >= MER_GOAL ? `Above ${MER_GOAL}x goal` : `Below ${MER_GOAL}x goal`,
+              positive: paidMer >= MER_GOAL,
             } : undefined}
           />
         )}
@@ -1067,10 +1090,10 @@ export default function OverviewContent() {
               </>)}
               <MetricCard
                 title="New Customer CAC"
-                value={metrics.newCustomers ? formatCurrency((metrics.netAdSpend ?? metrics.totalAdSpend) / metrics.newCustomers) : '—'}
-                subtitle={`${metrics.adCreditApplied ? 'Net ad spend (credits deducted)' : 'Ad spend'} ÷ ${tfRaw === 'today' ? `${metrics.newCustomers.toLocaleString()} new customers so far today` : 'new customers'} · target ${goalsNow.cacLabel}${CAC_CEILING != null ? ` · ceiling $${CAC_CEILING}` : ''}`}
+                value={metrics.newCustomers ? formatCurrency(((metrics.netAdSpend ?? metrics.totalAdSpend) + mgmtFee) / metrics.newCustomers) : '—'}
+                subtitle={`${metrics.adCreditApplied ? 'Net ad spend (credits deducted)' : 'Ad spend'}${mgmtFee > 0 ? ` + management fee ${formatCurrency(mgmtFee, true)}` : ''} ÷ ${tfRaw === 'today' ? `${metrics.newCustomers.toLocaleString()} new customers so far today` : 'new customers'} · target ${goalsNow.cacLabel}${CAC_CEILING != null ? ` · ceiling $${CAC_CEILING}` : ''}`}
                 accentColor="#c7d2fe"
-                valueColor={metrics.newCustomers ? cacTone((metrics.netAdSpend ?? metrics.totalAdSpend) / metrics.newCustomers) : undefined}
+                valueColor={metrics.newCustomers ? cacTone(((metrics.netAdSpend ?? metrics.totalAdSpend) + mgmtFee) / metrics.newCustomers) : undefined}
               />
               {!isPartner && expenses && metrics.newCustomers > 0 && (() => {
                 // Fully loaded CAC: the same (ad spend + other marketing) ÷ new
@@ -1079,14 +1102,14 @@ export default function OverviewContent() {
                 const ads = metrics.adCreditApplied ? (metrics.netAdSpend ?? metrics.totalAdSpend) : metrics.totalAdSpend;
                 const otherMk = otherMarketingFor(expenses.range, ads);
                 if (otherMk == null) return null;
-                const fl = (ads + otherMk) / metrics.newCustomers;
+                const fl = (ads + mgmtFee + otherMk) / metrics.newCustomers;
                 const tgt = goalsNow.targetFullyLoadedCac; const ceil = goalsNow.fullyLoadedCacCeiling;
                 const tone = tgt == null ? undefined : fl <= tgt ? '#22c55e' : ceil != null && fl <= ceil ? '#d97706' : '#ef4444';
                 return (
                   <MetricCard
                     title="Fully Loaded CAC"
                     value={formatCurrency(fl)}
-                    subtitle={`(${formatCurrency(ads, true)} ads + ${formatCurrency(otherMk, true)} other marketing${tfRaw === 'today' ? ', one day’s share of the month' : ''}) ÷ ${tfRaw === 'today' ? `${metrics.newCustomers.toLocaleString()} new customers so far today` : 'new customers'}${tgt != null ? ` · target $${tgt}` : ''}${ceil != null ? ` · ceiling $${ceil}` : ''}${expenses.range.includesPlan ? ' · sheet plan figures this month' : ''}`}
+                    subtitle={`(${formatCurrency(ads, true)} ads${mgmtFee > 0 ? ` + ${formatCurrency(mgmtFee, true)} fee` : ''} + ${formatCurrency(otherMk, true)} other marketing${tfRaw === 'today' ? ', one day’s share of the month' : ''}) ÷ ${tfRaw === 'today' ? `${metrics.newCustomers.toLocaleString()} new customers so far today` : 'new customers'}${tgt != null ? ` · target $${tgt}` : ''}${ceil != null ? ` · ceiling $${ceil}` : ''}${expenses.range.includesPlan ? ' · sheet plan figures this month' : ''}`}
                     accentColor="#ddd6fe"
                     valueColor={tone}
                   />
@@ -1160,7 +1183,10 @@ export default function OverviewContent() {
                 {profitBasis?.cogsPct !== null && profitBasis?.cogsPct !== undefined && (metrics.netSales ?? metrics.totalRevenue) > 0 && (() => {
                   const net = metrics.netSales ?? metrics.totalRevenue;
                   const cogsDollars = net * (profitBasis.cogsPct! / 100);
-                  const adSpend = metrics.netAdSpend ?? metrics.totalAdSpend;
+                  // Paid contribution: after COGS and PAID marketing (ad spend +
+                  // the agency fee). The hero's contribution, after ALL marketing,
+                  // is the one graded against the client's floor.
+                  const adSpend = (metrics.netAdSpend ?? metrics.totalAdSpend) + mgmtFee;
                   const contrib = net - cogsDollars - adSpend;
                   return (
                     <>
@@ -1171,9 +1197,9 @@ export default function OverviewContent() {
                         accentColor="#fdba74"
                       />
                       <MetricCard
-                        title="Contribution Margin"
+                        title={client.finance.expensesSheet ? 'Paid Contribution Margin' : 'Contribution Margin'}
                         value={formatCurrency(contrib)}
-                        subtitle={`${net > 0 ? ((contrib / net) * 100).toFixed(1) : 0}% of net sales · after COGS + ad spend, before overhead`}
+                        subtitle={`${net > 0 ? ((contrib / net) * 100).toFixed(1) : 0}% of net sales · after COGS + ad spend${mgmtFee > 0 ? ' + management fee' : ''}, before overhead`}
                         accentColor={contrib >= 0 ? '#86efac' : '#fca5a5'}
                         valueColor={contrib >= 0 ? '#16a34a' : '#dc2626'}
                       />

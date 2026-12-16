@@ -17,6 +17,12 @@ export interface ExpenseLine {
   section: 'paid' | 'organic';
   /** True for the ad-platform rows the dashboard already tracks live (Google, Meta, Pinterest, paid tests). */
   adPlatform: boolean;
+  /**
+   * The agency's management fee (the sheet's MANAGEMENT FEE row, Dec 2026).
+   * Part of PAID marketing: paid MER, new-customer paid CAC and paid
+   * contribution carry it, and it is NOT other (non-ad) marketing.
+   */
+  fee: boolean;
   /** Amount per month, 'YYYY-MM' → dollars. */
   byMonth: Record<string, number>;
 }
@@ -26,7 +32,9 @@ export interface ExpenseMonth {
   budget: number | null;
   /** Sheet's ad-platform lines (Google + Meta + Pinterest + paid Test). */
   sheetAdSpend: number;
-  /** Everything else marketing: agency, influencer/PR, paid tools, email/SMS, platforms, content, photoshoot, SEO, organic tests. */
+  /** Agency management fee (paid side; counted with ad spend, never in nonAdMarketing). */
+  managementFee: number;
+  /** Everything else marketing: influencer/PR, paid tools, email/SMS, platforms, content, photoshoot, SEO, organic tests. */
   nonAdMarketing: number;
   totalMarketing: number;
   salesGoal: number | null;
@@ -53,10 +61,12 @@ export interface RangeExpenses {
   /** Prorated by days: each month's figure × days of the month inside the range ÷ days in the month. */
   nonAdMarketing: number;
   sheetAdSpend: number;
+  /** Agency management fee for the range (prorated). Paid marketing with the live ad spend; excluded from nonAdMarketing. */
+  managementFee: number;
   totalMarketing: number;
   budget: number;
   /** amount is prorated to the range; full is the un-prorated sum of the covered months (the figure as it sits in the sheet). */
-  lines: Array<{ label: string; section: 'paid' | 'organic'; adPlatform: boolean; amount: number; full: number }>;
+  lines: Array<{ label: string; section: 'paid' | 'organic'; adPlatform: boolean; fee: boolean; amount: number; full: number }>;
   monthsCovered: Array<{ month: string; days: number; daysInMonth: number; basis: ExpenseMonth['basis']; priorYear?: boolean }>;
   /** True when part of the range is this month or later (sheet holds plan numbers there). */
   includesPlan: boolean;
@@ -118,6 +128,8 @@ export function parseCsv(text: string): string[][] {
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 const AD_PLATFORM_RE = /^(google|meta|facebook|pinterest|tiktok|snapchat|test)\b/;
+/** The agency's fee row: "MANAGEMENT FEE" (Kailee P's sheet from Dec 2026), or an agency fee / retainer row. */
+const FEE_RE = /management fee|agency fee|retainer|^fee\b/;
 const SKIP_RE = /budget|total|spent|goal|sales|difference|to goal|customers|^cac|^mer|^%|^roi|forecast|etsy|nordstrom|inventory|quarterly|over\/under/;
 
 export function expensesConfigured(): boolean { return Boolean(getClient().finance.expensesSheet); }
@@ -164,7 +176,8 @@ export function parseExpenseSheet(csv: string, year: number, title: string): Exp
     if (SKIP_RE.test(n)) continue;
     const byMonth = rowVals(r);
     if (!Object.values(byMonth).some(v => v !== 0)) continue;
-    lines.push({ label, section, adPlatform: section === 'paid' && AD_PLATFORM_RE.test(n), byMonth });
+    const fee = FEE_RE.test(n);
+    lines.push({ label, section, adPlatform: section === 'paid' && !fee && AD_PLATFORM_RE.test(n), fee, byMonth });
   }
   if (!lines.length) throw new Error('Expenses sheet: no expense rows recognised under the month header');
 
@@ -173,10 +186,11 @@ export function parseExpenseSheet(csv: string, year: number, title: string): Exp
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }).slice(0, 7);
   const monthRows: ExpenseMonth[] = months.map(m => {
     const sheetAdSpend = lines.filter(l => l.adPlatform).reduce((s, l) => s + (l.byMonth[m] || 0), 0);
-    const nonAdMarketing = lines.filter(l => !l.adPlatform).reduce((s, l) => s + (l.byMonth[m] || 0), 0) + hiddenMonthlyCost();
+    const managementFee = lines.filter(l => l.fee).reduce((s, l) => s + (l.byMonth[m] || 0), 0);
+    const nonAdMarketing = lines.filter(l => !l.adPlatform && !l.fee).reduce((s, l) => s + (l.byMonth[m] || 0), 0) + hiddenMonthlyCost();
     const cell = (r: string[] | undefined) => (r ? num(r[monthCol[m]] ?? '') : null);
     return {
-      month: m, budget: cell(budgetRow), sheetAdSpend, nonAdMarketing, totalMarketing: sheetAdSpend + nonAdMarketing,
+      month: m, budget: cell(budgetRow), sheetAdSpend, managementFee, nonAdMarketing, totalMarketing: sheetAdSpend + managementFee + nonAdMarketing,
       salesGoal: cell(goalRow), actualSales: cell(actualRow) || null, priorYearSales: cell(pySales), priorYearMarketing: cell(pySpend), newCustomers: cell(newCust) || null,
       basis: m < today ? 'actual' : m === today ? 'current' : 'plan',
     };
@@ -218,16 +232,17 @@ export function expensesForRange(sheet: ExpenseSheet, from: string, to: string):
   }
   const w = (byMonth: Record<string, number>) => Object.entries(weights).reduce((s, [m, f]) => s + (byMonth[m] || 0) * f, 0);
   const full = (byMonth: Record<string, number>) => Object.keys(weights).reduce((s, m) => s + (byMonth[m] || 0), 0);
-  const lines = sheet.lines.map(l => ({ label: l.label, section: l.section, adPlatform: l.adPlatform, amount: Math.round(w(l.byMonth) * 100) / 100, full: Math.round(full(l.byMonth) * 100) / 100 })).filter(l => l.amount !== 0);
+  const lines = sheet.lines.map(l => ({ label: l.label, section: l.section, adPlatform: l.adPlatform, fee: l.fee, amount: Math.round(w(l.byMonth) * 100) / 100, full: Math.round(full(l.byMonth) * 100) / 100 })).filter(l => l.amount !== 0);
   const budget = Object.entries(weights).reduce((s, [m, f]) => s + ((sheet.months.find(x => x.month === m)?.budget || 0) * f), 0);
   const sheetAdSpend = lines.filter(l => l.adPlatform).reduce((s, l) => s + l.amount, 0);
+  const managementFee = lines.filter(l => l.fee).reduce((s, l) => s + l.amount, 0);
   // Fixed monthly cost from the client profile, prorated by the share of each
   // month inside the range; part of the totals, never one of the lines.
   const hidden = hiddenMonthlyCost() * Object.values(weights).reduce((s, f) => s + f, 0);
-  const nonAdMarketing = lines.filter(l => !l.adPlatform).reduce((s, l) => s + l.amount, 0) + hidden;
+  const nonAdMarketing = lines.filter(l => !l.adPlatform && !l.fee).reduce((s, l) => s + l.amount, 0) + hidden;
   const r2 = (v: number) => Math.round(v * 100) / 100;
   return {
-    from, to, nonAdMarketing: r2(nonAdMarketing), sheetAdSpend: r2(sheetAdSpend), totalMarketing: r2(sheetAdSpend + nonAdMarketing), budget: r2(budget),
+    from, to, nonAdMarketing: r2(nonAdMarketing), sheetAdSpend: r2(sheetAdSpend), managementFee: r2(managementFee), totalMarketing: r2(sheetAdSpend + managementFee + nonAdMarketing), budget: r2(budget),
     lines, monthsCovered, includesPlan: monthsCovered.some(m => m.basis !== 'actual'),
     priorYearTotalMarketing: r2(priorYearTotalMarketing),
   };
@@ -236,9 +251,9 @@ export function expensesForRange(sheet: ExpenseSheet, from: string, to: string):
 /** Plain-text summary for Cleo. */
 export function expensesText(sheet: ExpenseSheet, range: RangeExpenses | null): string {
   const $ = (v: number | null | undefined) => (v == null ? 'n/a' : `$${Math.round(v).toLocaleString()}`);
-  const head = `MARKETING EXPENSES — from the team's budgeting sheet "${sheet.title}" (${sheet.year}; months from this month on are PLAN numbers until actuals are entered). Ad-platform rows (Google/Meta/Pinterest/Test) are the sheet's own entries; the dashboard's live ad spend is the authority for those — use the sheet only for the OTHER marketing costs (agency, influencer/PR, tools, email/SMS, platforms, content, photoshoots, SEO).`;
-  const monthLines = sheet.months.map(m => `${m.month} [${m.basis}]: total marketing ${$(m.totalMarketing)} (ads per sheet ${$(m.sheetAdSpend)} + other marketing ${$(m.nonAdMarketing)}) · budget ${$(m.budget)}${m.actualSales ? ` · sales ${$(m.actualSales)} vs goal ${$(m.salesGoal)}` : m.salesGoal ? ` · sales goal ${$(m.salesGoal)}` : ''}${m.newCustomers ? ` · new customers ${m.newCustomers} (sheet CAC ${$(m.totalMarketing / m.newCustomers)} on total marketing)` : ''}${m.priorYearMarketing ? ` · ${sheet.year - 1}: marketing ${$(m.priorYearMarketing)}, sales ${$(m.priorYearSales)}` : ''}`).join('\n');
-  const rangeTxt = range ? `\n\nRANGE ${range.from} → ${range.to} (prorated by days${range.includesPlan ? '; includes plan months' : ''}): other marketing ${$(range.nonAdMarketing)} · ads per sheet ${$(range.sheetAdSpend)} · total ${$(range.totalMarketing)} · budget ${$(range.budget)}\n` +
-    range.lines.map(l => `- ${l.label}${l.adPlatform ? ' (ad platform — live spend on the dashboard is the source)' : ''}: ${$(l.amount)}`).join('\n') : '';
+  const head = `MARKETING EXPENSES — from the team's budgeting sheet "${sheet.title}" (${sheet.year}; months from this month on are PLAN numbers until actuals are entered). Ad-platform rows (Google/Meta/Pinterest/Test) are the sheet's own entries; the dashboard's live ad spend is the authority for those — use the sheet only for the agency MANAGEMENT FEE (paid marketing: paid MER, new-customer paid CAC and paid contribution count live ad spend + this fee) and the OTHER marketing costs (influencer/PR, tools, email/SMS, platforms, content, photoshoots, SEO).`;
+  const monthLines = sheet.months.map(m => `${m.month} [${m.basis}]: total marketing ${$(m.totalMarketing)} (ads per sheet ${$(m.sheetAdSpend)} + management fee ${$(m.managementFee)} + other marketing ${$(m.nonAdMarketing)}) · budget ${$(m.budget)}${m.actualSales ? ` · sales ${$(m.actualSales)} vs goal ${$(m.salesGoal)}` : m.salesGoal ? ` · sales goal ${$(m.salesGoal)}` : ''}${m.newCustomers ? ` · new customers ${m.newCustomers} (sheet CAC ${$(m.totalMarketing / m.newCustomers)} on total marketing)` : ''}${m.priorYearMarketing ? ` · ${sheet.year - 1}: marketing ${$(m.priorYearMarketing)}, sales ${$(m.priorYearSales)}` : ''}`).join('\n');
+  const rangeTxt = range ? `\n\nRANGE ${range.from} → ${range.to} (prorated by days${range.includesPlan ? '; includes plan months' : ''}): management fee ${$(range.managementFee)} · other marketing ${$(range.nonAdMarketing)} · ads per sheet ${$(range.sheetAdSpend)} · total ${$(range.totalMarketing)} · budget ${$(range.budget)}\n` +
+    range.lines.map(l => `- ${l.label}${l.adPlatform ? ' (ad platform — live spend on the dashboard is the source)' : l.fee ? ' (agency management fee — paid marketing)' : ''}: ${$(l.amount)}`).join('\n') : '';
   return `${head}\n\nBY MONTH:\n${monthLines}${rangeTxt}`;
 }
