@@ -173,10 +173,16 @@ export async function fetchShowroom(key: string): Promise<ShowroomData> {
   const orders: ShowroomOrder[] = o.nodes.filter(n => hasTag(n.tags, showroom.tag)).map(n => {
     const buyer = n.customer?.displayName || '';
     const account = accountName(n.shippingAddress, n.note, buyer);
+    // A fully returned order (every unit refunded) counts as $0: whatever is
+    // left on its current total is just the shipping charge, which should not
+    // feed the showroom's sales (or a commission check).
+    const units = num(n.currentSubtotalLineItemsQuantity);
+    const refunded = amount(n.totalRefundedSet);
+    const current = units === 0 && refunded > 0 ? 0 : amount(n.currentTotalPriceSet);
     return {
       id: n.id, name: n.name, createdAt: n.createdAt,
       account, accountKey: accountKey(account), buyer, place: place(n.shippingAddress),
-      total: amount(n.currentTotalPriceSet), originalTotal: amount(n.totalPriceSet), refunded: amount(n.totalRefundedSet),
+      total: current, originalTotal: amount(n.totalPriceSet), refunded,
       units: num(n.currentSubtotalLineItemsQuantity),
       financial: n.displayFinancialStatus || '', fulfillment: n.displayFulfillmentStatus || '',
       cancelled: Boolean(n.cancelledAt), firstOrder: hasTag(n.tags, 'First Order'),
