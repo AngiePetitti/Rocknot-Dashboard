@@ -121,10 +121,50 @@ function DraftRow({ d }: { d: ShowroomDraft }) {
   );
 }
 
-function OrderRow({ o, showroomKey }: { o: ShowroomOrder; showroomKey: string }) {
+// A printable invoice in a new window (File → Save as PDF): works for every
+// login, including showroom (sales) accounts that cannot open Shopify admin.
+function printInvoice(o: ShowroomOrder, lines: ShowroomLine[], label: string) {
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const rows = lines.filter(l => l.quantity > 0).map(l =>
+    `<tr><td>${esc(l.title)}${l.variant ? ` · ${esc(l.variant)}` : ''}</td><td>${esc(l.sku || '')}</td><td style="text-align:right">${l.quantity}</td><td style="text-align:right">$${l.total.toFixed(2)}</td></tr>`
+  ).join('');
+  const merch = lines.reduce((s, l) => s + l.total, 0);
+  const w = window.open('', '_blank', 'width=720,height=900');
+  if (!w) return;
+  w.document.write(`<!doctype html><html><head><title>Invoice ${esc(o.name)}</title><style>
+    body{font-family:ui-sans-serif,system-ui,sans-serif;color:#111;margin:40px;font-size:13px}
+    h1{font-size:18px;margin:0}table{width:100%;border-collapse:collapse;margin-top:16px}
+    th{font-size:10px;text-transform:uppercase;color:#888;text-align:left;padding:6px 8px;border-bottom:1px solid #ddd}
+    th:nth-child(3),th:nth-child(4){text-align:right}
+    td{padding:6px 8px;border-bottom:1px solid #eee}tfoot td{font-weight:700;border-top:2px solid #111;border-bottom:none}
+    .muted{color:#777}
+  </style></head><body>
+    <h1>ROCKNOT — Wholesale Invoice ${esc(o.name)}</h1>
+    <p class="muted">${esc(label)} · ${new Date(o.createdAt).toLocaleDateString('en-US', { dateStyle: 'long' })}</p>
+    <p><b>${esc(o.account)}</b>${o.buyer && o.buyer !== o.account ? `<br>${esc(o.buyer)}` : ''}${o.place ? `<br>${esc(o.place)}` : ''}</p>
+    <table><thead><tr><th>Item</th><th>SKU</th><th>Qty</th><th>Total</th></tr></thead>
+    <tbody>${rows}</tbody>
+    <tfoot><tr><td colspan="3">Merchandise total</td><td style="text-align:right">$${merch.toFixed(2)}</td></tr>
+    ${Math.abs(o.total - merch) >= 0.01 ? `<tr><td colspan="3" style="font-weight:400" class="muted">Order total incl. shipping/tax</td><td style="text-align:right;font-weight:400">$${o.total.toFixed(2)}</td></tr>` : ''}</tfoot></table>
+    <script>window.onload=function(){window.print()}</script>
+  </body></html>`);
+  w.document.close();
+}
+
+function OrderRow({ o, showroomKey, label }: { o: ShowroomOrder; showroomKey: string; label: string }) {
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState<ShowroomLine[] | null>(null);
   const [err, setErr] = useState('');
+  const { data: session } = useSession();
+  // Showroom logins cannot open Shopify admin; they get the printable invoice.
+  const teamRole = session?.user?.role !== 'sales' && session?.user?.role !== 'partner';
+  const invoice = () => {
+    if (lines) { printInvoice(o, lines, label); return; }
+    fetch(`/api/showroom/${showroomKey}?order=${encodeURIComponent(o.id)}`, { cache: 'no-store' })
+      .then(r => r.json())
+      .then((j: { lines?: ShowroomLine[] }) => { if (j.lines) { setLines(j.lines); printInvoice(o, j.lines, label); } })
+      .catch(() => setErr('Could not load the items.'));
+  };
   const toggle = () => {
     setOpen(v => !v);
     if (lines || open) return;
@@ -139,7 +179,8 @@ function OrderRow({ o, showroomKey }: { o: ShowroomOrder; showroomKey: string })
         <td className="py-2.5 pr-1"><Expander open={open} onClick={toggle} label={`Items on ${o.name}`} /></td>
         <td className="py-2.5 pr-3 font-semibold text-gray-800 whitespace-nowrap">
           {o.name}
-          {o.adminUrl && <a href={o.adminUrl} target="_blank" rel="noreferrer" title="Open in Shopify to print / download the invoice PDF" className="ml-1.5 text-[11px] font-semibold text-violet-500 hover:text-violet-700">🧾 Invoice</a>}
+          <button onClick={invoice} title="Open a printable invoice (save as PDF to share)" className="ml-1.5 text-[11px] font-semibold text-violet-500 hover:text-violet-700">🧾 Invoice</button>
+          {teamRole && o.adminUrl && <a href={o.adminUrl} target="_blank" rel="noreferrer" title="Open this order in Shopify admin" className="ml-1.5 text-[11px] font-semibold text-gray-400 hover:text-gray-600">Shopify ↗</a>}
         </td>
         <td className="py-2.5 pr-3">
           <p className="font-medium text-gray-800">{o.account} {o.firstOrder && <Chip tone="info">First order</Chip>}</p>
@@ -174,9 +215,10 @@ const TH = 'py-2 pr-3 font-semibold';
 // Pick a date range and a rate, get the check amount. Based on merchandise
 // only (after discounts and returns — no shipping, no tax); cancelled and
 // fully-returned orders count $0.
-function CommissionCard({ orders }: { orders: ShowroomOrder[] }) {
+function CommissionCard({ orders, lockRate }: { orders: ShowroomOrder[]; lockRate: boolean }) {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  // Showroom (sales/partner) logins see the agreed rate but cannot change it.
   const [rate, setRate] = useState('15');
   const inRange = useMemo(() => orders.filter(o => {
     if (o.cancelled) return false;
@@ -184,7 +226,7 @@ function CommissionCard({ orders }: { orders: ShowroomOrder[] }) {
     return (!from || d >= from) && (!to || d <= to);
   }), [orders, from, to]);
   const merch = inRange.reduce((s, o) => s + (o.merch || 0), 0);
-  const pct = Math.max(0, Number(rate) || 0);
+  const pct = lockRate ? 15 : Math.max(0, Number(rate) || 0);
   const commission = merch * pct / 100;
   const input = 'text-sm border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-violet-300';
   return (
@@ -194,7 +236,9 @@ function CommissionCard({ orders }: { orders: ShowroomOrder[] }) {
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-xs text-gray-500">From<br /><input type="date" value={from} onChange={e => setFrom(e.target.value)} className={input} aria-label="From date" /></label>
         <label className="text-xs text-gray-500">To<br /><input type="date" value={to} onChange={e => setTo(e.target.value)} className={input} aria-label="To date" /></label>
-        <label className="text-xs text-gray-500">Rate %<br /><input type="number" min="0" max="100" step="0.5" value={rate} onChange={e => setRate(e.target.value)} className={`${input} w-20`} aria-label="Commission rate percent" /></label>
+        {lockRate
+          ? <div className="text-xs text-gray-500">Rate<br /><p className="text-sm font-semibold text-gray-700 py-1.5">15%</p></div>
+          : <label className="text-xs text-gray-500">Rate %<br /><input type="number" min="0" max="100" step="0.5" value={rate} onChange={e => setRate(e.target.value)} className={`${input} w-20`} aria-label="Commission rate percent" /></label>}
         <div className="flex-1 min-w-[220px] flex flex-wrap items-center justify-end gap-x-6 gap-y-1 tabular-nums">
           <div className="text-right"><p className="text-[10px] uppercase tracking-wide text-gray-400">Orders</p><p className="text-sm font-semibold text-gray-700">{inRange.length}</p></div>
           <div className="text-right"><p className="text-[10px] uppercase tracking-wide text-gray-400">Merchandise</p><p className="text-sm font-semibold text-gray-700">{$c(merch)}</p></div>
@@ -258,7 +302,7 @@ export default function ShowroomContent({ showroomKey }: { showroomKey: string }
           </div>
 
           {/* Commission calculator: merchandise-only sales × rate over any date range */}
-          <CommissionCard orders={data.orders || []} />
+          <CommissionCard orders={data.orders || []} lockRate={session?.user?.role === 'sales' || session?.user?.role === 'partner'} />
 
           {/* Backorders: drafts that have not become orders yet */}
           <Card className="mb-6" accentColor="#fbbf24">
@@ -312,7 +356,7 @@ export default function ShowroomContent({ showroomKey }: { showroomKey: string }
                           <td colSpan={7} className="px-2 py-1.5 text-xs font-bold text-gray-600">{monthLabel(g.month)} <span className="font-normal text-gray-400">· {g.rows.length} order{g.rows.length === 1 ? '' : 's'}</span></td>
                           <td className="py-1.5 text-right text-xs font-bold text-gray-600">{$c(g.total)}</td>
                         </tr>
-                        {g.rows.map(o => <OrderRow key={o.id} o={o} showroomKey={showroomKey} />)}
+                        {g.rows.map(o => <OrderRow key={o.id} o={o} showroomKey={showroomKey} label={label} />)}
                       </Fragment>
                     ))}
                   </tbody>
