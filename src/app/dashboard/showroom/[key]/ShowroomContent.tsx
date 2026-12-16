@@ -137,7 +137,10 @@ function OrderRow({ o, showroomKey }: { o: ShowroomOrder; showroomKey: string })
     <Fragment>
       <tr className={`border-t border-gray-100 align-top ${o.cancelled ? 'opacity-60' : ''}`}>
         <td className="py-2.5 pr-1"><Expander open={open} onClick={toggle} label={`Items on ${o.name}`} /></td>
-        <td className="py-2.5 pr-3 font-semibold text-gray-800 whitespace-nowrap">{o.name}</td>
+        <td className="py-2.5 pr-3 font-semibold text-gray-800 whitespace-nowrap">
+          {o.name}
+          {o.adminUrl && <a href={o.adminUrl} target="_blank" rel="noreferrer" title="Open in Shopify to print / download the invoice PDF" className="ml-1.5 text-[11px] font-semibold text-violet-500 hover:text-violet-700">🧾 Invoice</a>}
+        </td>
         <td className="py-2.5 pr-3">
           <p className="font-medium text-gray-800">{o.account} {o.firstOrder && <Chip tone="info">First order</Chip>}</p>
           <p className="text-[11px] text-gray-400">{[o.buyer !== o.account ? o.buyer : '', o.place].filter(Boolean).join(' · ')}</p>
@@ -167,6 +170,40 @@ function OrderRow({ o, showroomKey }: { o: ShowroomOrder; showroomKey: string })
 }
 
 const TH = 'py-2 pr-3 font-semibold';
+
+// Pick a date range and a rate, get the check amount. Based on merchandise
+// only (after discounts and returns — no shipping, no tax); cancelled and
+// fully-returned orders count $0.
+function CommissionCard({ orders }: { orders: ShowroomOrder[] }) {
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [rate, setRate] = useState('15');
+  const inRange = useMemo(() => orders.filter(o => {
+    if (o.cancelled) return false;
+    const d = o.createdAt.slice(0, 10);
+    return (!from || d >= from) && (!to || d <= to);
+  }), [orders, from, to]);
+  const merch = inRange.reduce((s, o) => s + (o.merch || 0), 0);
+  const pct = Math.max(0, Number(rate) || 0);
+  const commission = merch * pct / 100;
+  const input = 'text-sm border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-violet-300';
+  return (
+    <Card className="mb-6" accentColor="#c4b5fd">
+      <h2 className="text-sm font-bold text-gray-800 mb-1">Commission check</h2>
+      <p className="text-xs text-gray-400 mb-3">Merchandise only (no shipping, no tax) for the orders placed in the range, times the rate. Leave the dates empty for all time.</p>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-xs text-gray-500">From<br /><input type="date" value={from} onChange={e => setFrom(e.target.value)} className={input} aria-label="From date" /></label>
+        <label className="text-xs text-gray-500">To<br /><input type="date" value={to} onChange={e => setTo(e.target.value)} className={input} aria-label="To date" /></label>
+        <label className="text-xs text-gray-500">Rate %<br /><input type="number" min="0" max="100" step="0.5" value={rate} onChange={e => setRate(e.target.value)} className={`${input} w-20`} aria-label="Commission rate percent" /></label>
+        <div className="flex-1 min-w-[220px] flex flex-wrap items-center justify-end gap-x-6 gap-y-1 tabular-nums">
+          <div className="text-right"><p className="text-[10px] uppercase tracking-wide text-gray-400">Orders</p><p className="text-sm font-semibold text-gray-700">{inRange.length}</p></div>
+          <div className="text-right"><p className="text-[10px] uppercase tracking-wide text-gray-400">Merchandise</p><p className="text-sm font-semibold text-gray-700">{$c(merch)}</p></div>
+          <div className="text-right"><p className="text-[10px] uppercase tracking-wide text-gray-400">Commission ({pct}%)</p><p className="text-lg font-bold text-violet-700">{$c(commission)}</p></div>
+        </div>
+      </div>
+    </Card>
+  );
+}
 
 export default function ShowroomContent({ showroomKey }: { showroomKey: string }) {
   const [data, setData] = useState<Resp | null>(null);
@@ -219,6 +256,9 @@ export default function ShowroomContent({ showroomKey }: { showroomKey: string }
             <MetricCard title="Accounts" value={n(t.accounts)} subtitle="stores with at least one order" accentColor="#34d399" />
             <MetricCard title="Average Order" value={$(t.aov)} subtitle={t.unshippedOrders ? `${n(t.unshippedOrders)} order${t.unshippedOrders === 1 ? '' : 's'} not fully shipped` : 'every order shipped'} accentColor="#f9a8d4" />
           </div>
+
+          {/* Commission calculator: merchandise-only sales × rate over any date range */}
+          <CommissionCard orders={data.orders || []} />
 
           {/* Backorders: drafts that have not become orders yet */}
           <Card className="mb-6" accentColor="#fbbf24">

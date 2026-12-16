@@ -1,7 +1,7 @@
 // Showroom tab (e.g. L&A Showroom, Dallas): the wholesale orders an outside
 // sales team has written, and the draft orders still waiting to become
 // orders. Both are read live from Shopify by the showroom's tag.
-import { showroomByKey, Showroom } from '@/src/lib/client';
+import { showroomByKey, Showroom, shopifyDomain } from '@/src/lib/client';
 import { adminGraphql } from '@/src/lib/shopifyAdmin';
 
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -44,6 +44,8 @@ export interface ShowroomOrder {
   financial: string; fulfillment: string;
   cancelled: boolean; firstOrder: boolean;
   note: string;
+  /** The order's page in Shopify admin, where its invoice can be printed / saved as PDF. */
+  adminUrl: string;
 }
 export interface ShowroomLine {
   title: string; variant: string; sku: string; quantity: number; total: number;
@@ -166,6 +168,7 @@ export async function fetchShowroom(key: string): Promise<ShowroomData> {
   const showroom = showroomByKey(key);
   if (!showroom) throw new Error('No such showroom on this dashboard.');
   const tq = tagQuery(showroom.tag);
+  const storeHandle = shopifyDomain().replace(/\.myshopify\.com$/, '');
   const [o, d] = await Promise.all([
     allPages<OrderNode>(ORDERS_Q, 'orders', tq, MAX_ORDER_PAGES),
     // Completed drafts already appear as orders; only the waiting ones are fetched.
@@ -191,6 +194,7 @@ export async function fetchShowroom(key: string): Promise<ShowroomData> {
       financial: n.displayFinancialStatus || '', fulfillment: n.displayFulfillmentStatus || '',
       cancelled: Boolean(n.cancelledAt), firstOrder: hasTag(n.tags, 'First Order'),
       note: cleanNote(n.note),
+      adminUrl: `https://admin.shopify.com/store/${storeHandle}/orders/${n.id.split('/').pop()}`,
     };
   });
 
