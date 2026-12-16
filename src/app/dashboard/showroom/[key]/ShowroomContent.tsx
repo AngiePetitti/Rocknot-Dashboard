@@ -212,8 +212,9 @@ export default function ShowroomContent({ showroomKey }: { showroomKey: string }
 
       {data && !data.error && t && (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-6">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 md:gap-4 mb-6">
             <MetricCard title="Orders Placed" value={$(t.total)} subtitle={`${n(t.orders)} order${t.orders === 1 ? '' : 's'} · ${n(t.units)} units · all time`} accentColor="#818cf8" />
+            <MetricCard title="Merchandise Only" value={$(t.merch ?? 0)} subtitle="no shipping, no tax · commission basis" accentColor="#c4b5fd" />
             <MetricCard title="Backorders Pending" value={$(t.pendingTotal)} subtitle={`${n(t.pendingDrafts)} draft${t.pendingDrafts === 1 ? '' : 's'} · ${n(t.pendingUnits)} units not yet ordered`} accentColor="#fbbf24" />
             <MetricCard title="Accounts" value={n(t.accounts)} subtitle="stores with at least one order" accentColor="#34d399" />
             <MetricCard title="Average Order" value={$(t.aov)} subtitle={t.unshippedOrders ? `${n(t.unshippedOrders)} order${t.unshippedOrders === 1 ? '' : 's'} not fully shipped` : 'every order shipped'} accentColor="#f9a8d4" />

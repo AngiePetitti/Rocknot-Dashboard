@@ -35,6 +35,8 @@ export interface ShowroomOrder {
   account: string; accountKey: string; buyer: string; place: string;
   /** What the order stands at today (after edits and refunds). */
   total: number;
+  /** Merchandise only, after discounts and returns — no shipping, no tax (the commission basis). */
+  merch: number;
   /** What it was written for. */
   originalTotal: number;
   refunded: number;
@@ -73,7 +75,7 @@ export interface ShowroomMonth { month: string; orders: number; total: number }
 export interface ShowroomData {
   showroom: Showroom;
   totals: {
-    orders: number; total: number; units: number; aov: number; accounts: number;
+    orders: number; total: number; merch: number; units: number; aov: number; accounts: number;
     unshippedOrders: number;
     pendingDrafts: number; pendingTotal: number; pendingUnits: number; pendingUnitsShort: number;
   };
@@ -93,6 +95,7 @@ const ORDERS_Q = `query ShowroomOrders($q: String!, $after: String) {
       id name createdAt cancelledAt displayFinancialStatus displayFulfillmentStatus note tags
       totalPriceSet { shopMoney { amount } }
       currentTotalPriceSet { shopMoney { amount } }
+      currentSubtotalPriceSet { shopMoney { amount } }
       totalRefundedSet { shopMoney { amount } }
       subtotalLineItemsQuantity currentSubtotalLineItemsQuantity
       customer { displayName }
@@ -131,7 +134,7 @@ type Money = { shopMoney?: { amount?: string } };
 interface OrderNode {
   id: string; name: string; createdAt: string; cancelledAt: string | null;
   displayFinancialStatus: string | null; displayFulfillmentStatus: string | null; note: string | null; tags: string[];
-  totalPriceSet: Money; currentTotalPriceSet: Money; totalRefundedSet: Money;
+  totalPriceSet: Money; currentTotalPriceSet: Money; currentSubtotalPriceSet: Money; totalRefundedSet: Money;
   subtotalLineItemsQuantity: number; currentSubtotalLineItemsQuantity: number;
   customer: { displayName: string | null } | null; shippingAddress: Address | null;
 }
@@ -179,10 +182,11 @@ export async function fetchShowroom(key: string): Promise<ShowroomData> {
     const units = num(n.currentSubtotalLineItemsQuantity);
     const refunded = amount(n.totalRefundedSet);
     const current = units === 0 && refunded > 0 ? 0 : amount(n.currentTotalPriceSet);
+    const merch = units === 0 && refunded > 0 ? 0 : amount(n.currentSubtotalPriceSet);
     return {
       id: n.id, name: n.name, createdAt: n.createdAt,
       account, accountKey: accountKey(account), buyer, place: place(n.shippingAddress),
-      total: current, originalTotal: amount(n.totalPriceSet), refunded,
+      total: current, merch, originalTotal: amount(n.totalPriceSet), refunded,
       units: num(n.currentSubtotalLineItemsQuantity),
       financial: n.displayFinancialStatus || '', fulfillment: n.displayFulfillmentStatus || '',
       cancelled: Boolean(n.cancelledAt), firstOrder: hasTag(n.tags, 'First Order'),
@@ -242,7 +246,7 @@ export async function fetchShowroom(key: string): Promise<ShowroomData> {
   return {
     showroom,
     totals: {
-      orders: live.length, total, units: live.reduce((s, x) => s + x.units, 0),
+      orders: live.length, total, merch: live.reduce((s, x) => s + x.merch, 0), units: live.reduce((s, x) => s + x.units, 0),
       aov: live.length ? total / live.length : 0,
       accounts: new Set(live.map(x => x.accountKey)).size,
       unshippedOrders: live.filter(x => x.fulfillment && x.fulfillment !== 'FULFILLED').length,
