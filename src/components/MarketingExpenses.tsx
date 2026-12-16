@@ -49,7 +49,11 @@ export default function MarketingExpenses({ tf, dateFrom, dateTo, netSales, adSp
   const r = data.range;
   const priorYearBasis = r.nonAdMarketing <= 0 && (r.priorYearTotalMarketing ?? 0) > 0;
   const other = otherMarketingFor(r, adSpend) ?? 0;
-  const totalMarketing = adSpend + other;
+  // The agency's management fee is paid marketing: it sits with the live ad
+  // spend in paid MER / paid CAC, not in other marketing (Airin, Dec 2026).
+  const fee = r.managementFee || 0;
+  const paidSpend = adSpend + fee;
+  const totalMarketing = paidSpend + other;
   const cogs = cogsPct != null ? netSales * (cogsPct / 100) : null;
   const contribution = cogs != null ? netSales - cogs - totalMarketing : null;
   const margin = contribution != null && netSales > 0 ? (contribution / netSales) * 100 : null;
@@ -58,9 +62,9 @@ export default function MarketingExpenses({ tf, dateFrom, dateTo, netSales, adSp
   const gld = merBasis === 'gross_less_discounts';
   const merBase = gld && merSales && merSales > 0 ? merSales : netSales;
   const merLabel = gld ? 'gross sales less discounts' : 'net sales';
-  const merAds = adSpend > 0 ? merBase / adSpend : null;
+  const merAds = paidSpend > 0 ? merBase / paidSpend : null;
   const merAll = totalMarketing > 0 ? merBase / totalMarketing : null;
-  const cacAds = newCustomers > 0 && adSpend > 0 ? adSpend / newCustomers : null;
+  const cacAds = newCustomers > 0 && paidSpend > 0 ? paidSpend / newCustomers : null;
   const cacAll = newCustomers > 0 && totalMarketing > 0 ? totalMarketing / newCustomers : null;
   const budgetPct = r.budget > 0 ? (totalMarketing / r.budget) * 100 : null;
   const sheetVsLive = r.sheetAdSpend > 0 && adSpend > 0 ? ((adSpend - r.sheetAdSpend) / r.sheetAdSpend) * 100 : null;
@@ -90,13 +94,14 @@ export default function MarketingExpenses({ tf, dateFrom, dateTo, netSales, adSp
           <Row label="Net sales" value={$(netSales)} sub={gld ? 'after returns; the basis for cost of goods and contribution' : undefined} />
           {cogs != null && <Row label={`Cost of goods (${cogsPct}%)`} value={`− ${$(cogs)}`} neg />}
           <Row label="Ad spend (live)" value={`− ${$(adSpend)}`} neg sub={sheetVsLive != null ? (oneMonth ? `Google, Meta and Pinterest from the platforms · the sheet's ad-platform rows total ${$(sheetAdsFull)} for ${monthName}, ${$(r.sheetAdSpend)} for these ${oneMonth.days} days · live is ${sheetVsLive >= 0 ? '+' : '−'}${Math.abs(sheetVsLive).toFixed(0)}%` : `sheet has ${$(r.sheetAdSpend)} for ads · live is ${sheetVsLive >= 0 ? '+' : '−'}${Math.abs(sheetVsLive).toFixed(0)}%`) : undefined} />
+          {fee > 0 && <Row label="Agency management fee" value={`− ${$(fee)}`} neg sub={`paid marketing with the ad spend — the sheet's MANAGEMENT FEE row${oneMonth ? `, ${oneMonth.days} of ${oneMonth.daysInMonth} days of the ${monthName} figure` : ', prorated by day'}`} />}
           <div>
             <button type="button" onClick={() => setOpen(o => !o)} className="w-full text-left">
-              <Row label={`Other marketing ${open ? '▾' : '▸'}`} value={`− ${$(other)}`} neg sub={`agency (the PAID ADS row), influencer/PR, tools, email/SMS, content, photoshoots, SEO — from the sheet${oneMonth ? `, ${oneMonth.days} of ${oneMonth.daysInMonth} days of each ${monthName} figure` : ', prorated by day'}`} />
+              <Row label={`Other marketing ${open ? '▾' : '▸'}`} value={`− ${$(other)}`} neg sub={`${fee > 0 ? '' : 'agency (the PAID ADS row), '}influencer/PR, tools, email/SMS, content, photoshoots, SEO — from the sheet${oneMonth ? `, ${oneMonth.days} of ${oneMonth.daysInMonth} days of each ${monthName} figure` : ', prorated by day'}`} />
             </button>
             {open && (
               <ul className="mt-1 ml-3 pl-3 border-l border-gray-100 space-y-0.5">
-                {r.lines.filter(l => !l.adPlatform).sort((a, b) => b.amount - a.amount).map(l => (
+                {r.lines.filter(l => !l.adPlatform && !l.fee).sort((a, b) => b.amount - a.amount).map(l => (
                   <li key={l.label} className="flex justify-between gap-3 text-xs text-gray-500"><span>{l.label} <span className="text-gray-300">· {l.section}</span></span><span className="tabular-nums shrink-0">{$(l.amount)}{oneMonth && l.full !== l.amount && <span className="text-gray-300"> of {$(l.full)} for {monthName}</span>}</span></li>
                 ))}
               </ul>
@@ -107,8 +112,8 @@ export default function MarketingExpenses({ tf, dateFrom, dateTo, netSales, adSp
             : <Row label="Net contribution" value="needs a gross margin on file" strong />}
         </div>
         <div className="grid grid-cols-2 gap-3 content-start">
-          <Tile label="Fully loaded MER" value={merAll != null ? `${merAll.toFixed(2)}x` : '—'} sub={merAds != null ? `${merAds.toFixed(2)}x on ad spend alone · ${merLabel} ${$(merBase)}` : `${merLabel} ÷ all marketing`} />
-          <Tile label="Fully loaded CAC" value={cacAll != null ? $(cacAll) : '—'} sub={cacAds != null ? `${$(cacAds)} on ad spend alone · ${newCustomers.toLocaleString()} new customers` : 'all marketing ÷ new customers'} />
+          <Tile label="Fully loaded MER" value={merAll != null ? `${merAll.toFixed(2)}x` : '—'} sub={merAds != null ? `${merAds.toFixed(2)}x on paid media${fee > 0 ? ' (ads + management fee)' : ''} · ${merLabel} ${$(merBase)}` : `${merLabel} ÷ all marketing`} />
+          <Tile label="Fully loaded CAC" value={cacAll != null ? $(cacAll) : '—'} sub={cacAds != null ? `${$(cacAds)} on paid media${fee > 0 ? ' (ads + management fee)' : ''} · ${newCustomers.toLocaleString()} new customers` : 'all marketing ÷ new customers'} />
           <Tile label="Total marketing" value={$(totalMarketing)} sub={`${((totalMarketing / Math.max(netSales, 1)) * 100).toFixed(1)}% of net sales`} />
           <Tile label="Vs budget" value={budgetPct != null ? `${budgetPct.toFixed(0)}%` : '—'} sub={r.budget > 0 ? `${$(r.budget)} budgeted for these days` : 'no monthly budget row'} tone={budgetPct == null ? undefined : budgetPct > 105 ? 'bad' : budgetPct < 90 ? 'good' : undefined} />
         </div>
