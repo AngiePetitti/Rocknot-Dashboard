@@ -34,6 +34,12 @@ export interface RunPatch { stage?: Stage | 'received'; estCompletion?: string; 
 // Hand-typed order names never byte-match Shopify's strings (curly quotes,
 // hyphens, "Default Title") — compare on letters and digits only.
 export const clean = (s: string) => s.toLowerCase().replace(/default title/g, '').replace(/[^a-z0-9]/g, '');
+// New arrivals and samples carry their note inside the stored name
+// ("[New 新品] Name · note"). Show the name as the title and the note under it.
+export const splitNote = (product: string): { title: string; note: string } => {
+  const i = /^\[(New|Sample) /.test(product) ? product.indexOf(' · ') : -1;
+  return i < 0 ? { title: product, note: '' } : { title: product.slice(0, i), note: product.slice(i + 3) };
+};
 export const todayPst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 export const plusDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); };
 export const shortDate = (iso?: string) => iso ? new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
@@ -191,7 +197,8 @@ function PrintSheet({ runs, brand, imageFor, factoryNames, onDone }: {
               {img && <img src={thumb(img, 600)} alt="" style={{ width: 190, height: 190, objectFit: 'cover', border: '1px solid #999', borderRadius: 6 }} />}
               <div style={{ flex: 1 }}>
                 {fname && <p style={{ fontSize: '16pt', fontWeight: 700 }}>{fname}</p>}
-                <p style={{ fontSize: fname ? '12pt' : '16pt', fontWeight: fname ? 400 : 700 }}>{run.product}</p>
+                <p style={{ fontSize: fname ? '12pt' : '16pt', fontWeight: fname ? 400 : 700 }}>{splitNote(run.product).title}</p>
+                {splitNote(run.product).note && <p style={{ fontSize: '10pt', marginTop: 4 }}>Note: {splitNote(run.product).note}</p>}
                 <table style={{ marginTop: 10, fontSize: '11pt' }}>
                   <tbody>
                     <tr><td style={{ paddingRight: 14 }}>Order date <span lang="zh-CN">下单日期</span></td><td><b>{shortDate(run.orderedDate)} ({zhDate(run.orderedDate)})</b></td></tr>
@@ -284,7 +291,8 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
     const fname = factoryNames[clean(run.product)];
     const text = [
       `${brand ? brand + ' ' : ''}order — ${shortDate(run.orderedDate)}`,
-      fname ? `${fname} (${run.product})` : run.product,
+      fname ? `${fname} (${splitNote(run.product).title})` : splitNote(run.product).title,
+      ...(splitNote(run.product).note ? [`Note: ${splitNote(run.product).note}`] : []),
       ...run.lines.map(l => `  ${l.variant || 'One size'}: ${l.qty}`),
       `Total: ${run.units} units`,
     ].join('\n');
@@ -398,7 +406,8 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
                       <Photo url={img} name={run.product} size={72} onOpen={() => onZoom({ url: img, name: run.product })} />
                       <div className="min-w-0 flex-1">
                         {fname && <p className="text-base font-bold text-amber-900 leading-snug break-words">{fname}</p>}
-                        <p className={`${fname ? 'text-xs text-gray-500' : 'text-base font-bold text-gray-900'} leading-snug break-words`}>{run.product}</p>
+                        <p className={`${fname ? 'text-xs text-gray-500' : 'text-base font-bold text-gray-900'} leading-snug break-words`}>{splitNote(run.product).title}</p>
+                        {splitNote(run.product).note && <p className="text-xs text-gray-600 mt-1 break-words">{t('Note:', '备注：')} {splitNote(run.product).note}</p>}
                         <div className="flex flex-wrap gap-1 mt-1.5">
                           {run.lines.map(l => (
                             <span key={l.id} className="text-sm bg-gray-100 text-gray-800 rounded-md px-1.5 py-0.5">
