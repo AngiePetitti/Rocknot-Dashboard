@@ -36,9 +36,14 @@ export interface RunPatch { stage?: Stage | 'received'; estCompletion?: string; 
 export const clean = (s: string) => s.toLowerCase().replace(/default title/g, '').replace(/[^a-z0-9]/g, '');
 // New arrivals and samples carry their note inside the stored name
 // ("[New 新品] Name · note"). Show the name as the title and the note under it.
-export const splitNote = (product: string): { title: string; note: string } => {
-  const i = /^\[(New|Sample) /.test(product) ? product.indexOf(' · ') : -1;
-  return i < 0 ? { title: product, note: '' } : { title: product.slice(0, i), note: product.slice(i + 3) };
+export const splitNote = (product: string, zh = false): { title: string; note: string } => {
+  const m = /^\[(New|Sample)(?: [^\]]*)?\]/.exec(product);
+  if (!m) return { title: product, note: '' };
+  // The tag is plain English; Chinese is added only when Chinese is switched on.
+  const tag = zh ? (m[1] === 'New' ? '[New 新品]' : '[Sample 样品]') : `[${m[1]}]`;
+  const rest = product.slice(m[0].length);
+  const i = rest.indexOf(' · ');
+  return i < 0 ? { title: tag + rest, note: '' } : { title: tag + rest.slice(0, i), note: rest.slice(i + 3) };
 };
 export const todayPst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 export const plusDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); };
@@ -291,8 +296,8 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
     const fname = factoryNames[clean(run.product)];
     const text = [
       `${brand ? brand + ' ' : ''}order — ${shortDate(run.orderedDate)}`,
-      fname ? `${fname} (${splitNote(run.product).title})` : splitNote(run.product).title,
-      ...(splitNote(run.product).note ? [`Note: ${splitNote(run.product).note}`] : []),
+      fname ? `${fname} (${splitNote(run.product, zh).title})` : splitNote(run.product, zh).title,
+      ...(splitNote(run.product, zh).note ? [`Note: ${splitNote(run.product, zh).note}`] : []),
       ...run.lines.map(l => `  ${l.variant || 'One size'}: ${l.qty}`),
       `Total: ${run.units} units`,
     ].join('\n');
@@ -406,8 +411,8 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
                       <Photo url={img} name={run.product} size={72} onOpen={() => onZoom({ url: img, name: run.product })} />
                       <div className="min-w-0 flex-1">
                         {fname && <p className="text-base font-bold text-amber-900 leading-snug break-words">{fname}</p>}
-                        <p className={`${fname ? 'text-xs text-gray-500' : 'text-base font-bold text-gray-900'} leading-snug break-words`}>{splitNote(run.product).title}</p>
-                        {splitNote(run.product).note && <p className="text-xs text-gray-600 mt-1 break-words">{t('Note:', '备注：')} {splitNote(run.product).note}</p>}
+                        <p className={`${fname ? 'text-xs text-gray-500' : 'text-base font-bold text-gray-900'} leading-snug break-words`}>{splitNote(run.product, zh).title}</p>
+                        {splitNote(run.product, zh).note && <p className="text-xs text-gray-600 mt-1 break-words">{t('Note:', '备注：')} {splitNote(run.product, zh).note}</p>}
                         <div className="flex flex-wrap gap-1 mt-1.5">
                           {run.lines.map(l => (
                             <span key={l.id} className="text-sm bg-gray-100 text-gray-800 rounded-md px-1.5 py-0.5">
