@@ -8,7 +8,7 @@ import LegacyImport from './LegacyImport';
 import PackingImport from './PackingImport';
 import ArrivalCheck from './ArrivalCheck';
 import { LEGACY_ORDERS, matchLegacy } from '@/src/lib/legacyOrders';
-import { RunStages, Photo, Lightbox, toRuns, clean, todayPst, plusDays, shortDate, zhDate, Line, RunPatch, RefFile, RefFiles, SHIP_METHODS } from '@/src/components/production/RunCards';
+import { RunStages, Photo, Lightbox, toRuns, clean, splitNote, todayPst, plusDays, shortDate, zhDate, Line, RunPatch, RefFile, RefFiles, SHIP_METHODS } from '@/src/components/production/RunCards';
 
 // ── Production Board ─────────────────────────────────────────────────────
 // The reorder workflow the team used to run from a Google Sheet, in four steps:
@@ -870,7 +870,8 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                   <div className="flex gap-3.5">
                     <Photo url={img} name={run.product} size={88} onOpen={() => setZoom({ url: img, name: run.product })} />
                     <div className="min-w-0 flex-1">
-                      <h3 className="text-base font-bold text-gray-900 leading-snug break-words">{run.product}</h3>
+                      <h3 className="text-base font-bold text-gray-900 leading-snug break-words">{splitNote(run.product).title}</h3>
+                      {splitNote(run.product).note && <p className="text-xs text-gray-600 mt-1 break-words">Note: {splitNote(run.product).note}</p>}
                       {fname && <p className="text-xs text-amber-800 mt-0.5">{t('Factory name', '工厂名称')}: <b>{fname}</b></p>}
                       <p className="text-xs text-gray-500 mt-1">
                         {t('Requested', '申请')} {dt(run.orderedDate)}{run.orderedBy ? ` by ${run.orderedBy}` : ''}{run.eta ? ` · ${t('needed by', '交货期限')} ${dt(run.eta)}` : ''}
@@ -951,7 +952,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                 <div className="mt-2 flex flex-col gap-1.5">
                   {receivedRuns.map(run => (
                     <div key={run.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-white border border-gray-100 rounded-lg px-3 py-2 text-xs text-gray-600">
-                      <span className="font-semibold text-gray-800 flex-1 min-w-0 break-words">{run.product}</span>
+                      <span className="font-semibold text-gray-800 flex-1 min-w-0 break-words">{splitNote(run.product).title}</span>
                       <span>{run.lines.map(l => `${l.variant ? l.variant + ' ' : ''}×${l.qty}`).join(' · ')}</span>
                       <span>{run.lines[0].shipping === 'Already made on another order' ? t('Taken off: already shipped on another order', '已移除：已在其他订单中发货') : t('Received', '已收货')} {dt(run.lines[0].receivedDate)}</span>
                       <button type="button" onClick={() => updateRun(run.lines.map(l => l.id), { stage: 'shipped' })} className="font-semibold text-gray-500 hover:text-gray-800 underline">{t('Undo', '撤销')}</button>
@@ -1000,7 +1001,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
                         ? <img src={img} alt="" className="w-11 h-11 rounded-md object-cover border border-gray-200 shrink-0" />
                         : <span className="w-11 h-11 rounded-md bg-gray-100 shrink-0" aria-hidden="true" />}
                       <div className="flex-1 min-w-[180px]">
-                        <p className="font-semibold text-gray-900 break-words">{run.product}</p>
+                        <p className="font-semibold text-gray-900 break-words">{splitNote(run.product).title}</p>
                         <p className="text-xs text-gray-600 break-words">{run.lines.map(l => `${l.variant ? l.variant + ' ' : ''}×${l.qty.toLocaleString()}`).join(' · ')}</p>
                       </div>
                       <span className="font-bold text-gray-900 tabular-nums whitespace-nowrap">{run.units.toLocaleString()} {t('units', '件')}</span>
