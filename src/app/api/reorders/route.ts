@@ -106,7 +106,7 @@ export async function PATCH(req: NextRequest) {
   // change what was ordered.
   if (authConfigured() && (await getServerSession(authOptions))?.user?.role === 'factory') {
     const okStage = body.stage === undefined || body.stage === 'ordered' || body.stage === 'production' || body.stage === 'shipped';
-    if (body.action !== 'stage' || !okStage) return NextResponse.json({ error: 'The factory login cannot make this change' }, { status: 403 });
+    if (body.action !== 'stage' || !okStage || (body as { product?: unknown }).product !== undefined) return NextResponse.json({ error: 'The factory login cannot make this change' }, { status: 403 });
     const ids = Array.isArray(body.ids) ? body.ids : [];
     const open = new Set((await getReorders()).filter(r => r.status === 'open' && r.stage !== 'pending').map(r => r.id));
     if (ids.length === 0 || ids.some(i => !open.has(i))) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
@@ -131,6 +131,13 @@ export async function PATCH(req: NextRequest) {
     if (typeof body.shipMethod === 'string') patch.shipMethod = ['fast_air', 'slow_air', 'boat'].includes(body.shipMethod) ? body.shipMethod : '';
     if (typeof body.shipCost === 'string' || typeof body.shipCost === 'number') { const c = Number(String(body.shipCost).replace(/[^0-9.]/g, '')); patch.shipCost = c > 0 ? String(Math.round(c * 100) / 100) : ''; }
     if (body.qtys && typeof body.qtys === 'object') patch.qtys = body.qtys;
+    // Fixing an order's title is for the planners only.
+    const newName = (body as { product?: unknown }).product;
+    if (newName !== undefined) {
+      if (typeof newName !== 'string' || !newName.trim()) return NextResponse.json({ error: 'The title cannot be empty' }, { status: 400 });
+      if (!(await boardAccess()).canPlan) return NextResponse.json({ error: 'Only the people who plan production can change a title' }, { status: 403 });
+      patch.product = newName.trim().slice(0, 300);
+    }
     // Sizes on this order that were already made on another order (an overlap):
     // they are closed here so nothing is made twice; the rest of the order stays.
     const doneIds = (Array.isArray(body.doneIds) ? body.doneIds : []).filter(i => typeof i === 'string' && ids.includes(i));

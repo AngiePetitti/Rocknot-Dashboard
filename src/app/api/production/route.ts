@@ -207,7 +207,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isChatStoreConfigured()) return NextResponse.json({ error: 'Storage not configured' }, { status: 500 });
-  let body: { productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; clearCustomKind?: string; summerCustom?: { id?: string; on?: boolean }; queueOrder?: unknown; attachKey?: string; files?: unknown; needLegacy?: { product?: string; variant?: string; qty?: number }[]; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string; legacyIdx?: unknown };
+  let body: { renameKey?: unknown; productKey?: string; factoryName?: string; pinKey?: string; pinned?: boolean; resetFactoryLink?: boolean; seasonKey?: string; until?: string; note?: string; planners?: string[]; custom?: Partial<CustomItem>; removeCustom?: string; clearCustomKind?: string; summerCustom?: { id?: string; on?: boolean }; queueOrder?: unknown; attachKey?: string; files?: unknown; needLegacy?: { product?: string; variant?: string; qty?: number }[]; importLegacy?: { product?: string; variant?: string; qty?: number; stage?: string }[]; hideLegacy?: boolean; legacyPart?: string; legacyIdx?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -285,6 +285,15 @@ export async function POST(req: NextRequest) {
       // Reference files for an order that has been placed, by product key.
       const files = readFiles(body.files);
       if (files.length) meta.attachments[body.attachKey] = files; else delete meta.attachments[body.attachKey];
+    } else if (body.renameKey && typeof body.renameKey === 'object') {
+      // An order's title was edited: its photos, factory name and place in the
+      // queue follow it to the new name.
+      const { from, to } = body.renameKey as { from?: unknown; to?: unknown };
+      if (typeof from === 'string' && typeof to === 'string' && from && to && from !== to) {
+        if (meta.attachments[from] && !meta.attachments[to]) meta.attachments[to] = meta.attachments[from];
+        if (meta.factoryNames[from] && !meta.factoryNames[to]) meta.factoryNames[to] = meta.factoryNames[from];
+        meta.queueOrder = meta.queueOrder.map(id => id.split('|').map(p => p === from ? to : p).join('|'));
+      }
     } else if (Array.isArray(body.queueOrder)) {
       meta.queueOrder = body.queueOrder.filter((p): p is string => typeof p === 'string' && p.length < 300).slice(0, 500);
     } else if (body.summerCustom && typeof body.summerCustom === 'object' && typeof body.summerCustom.id === 'string') {
