@@ -29,7 +29,7 @@ export const SHIP_METHODS = [
   { key: 'boat', en: 'By boat', zh: '海运', days: 40 },
 ] as const;
 
-export interface RunPatch { stage?: Stage | 'received'; estCompletion?: string; shipping?: string; shipMethod?: string; shipCost?: string; eta?: string; /** New quantity per line id (e.g. rounded to full boxes). */ qtys?: Record<string, number>; /** Line ids already made on another order: closed so they are not made twice. */ doneIds?: string[]; /** Units shipping now per line id, when only part of the order ships. */ shipQtys?: Record<string, number> }
+export interface RunPatch { stage?: Stage | 'received'; estCompletion?: string; shipping?: string; shipMethod?: string; shipCost?: string; eta?: string; /** New quantity per line id (e.g. rounded to full boxes). */ qtys?: Record<string, number>; /** Line ids already made on another order: closed so they are not made twice. */ doneIds?: string[]; /** Units shipping now per line id, when only part of the order ships. */ shipQtys?: Record<string, number>; /** New title for the whole order. */ product?: string }
 
 // Hand-typed order names never byte-match Shopify's strings (curly quotes,
 // hyphens, "Default Title") — compare on letters and digits only.
@@ -38,10 +38,9 @@ export const clean = (s: string) => s.toLowerCase().replace(/default title/g, ''
 // ("[New 新品] Name · note"). Show the name as the title and the note under it.
 export const splitNote = (product: string, zh = false): { title: string; note: string } => {
   const m = /^\[(New|Sample)(?: [^\]]*)?\]/.exec(product);
-  if (!m) return { title: product, note: '' };
   // The tag is plain English; Chinese is added only when Chinese is switched on.
-  const tag = zh ? (m[1] === 'New' ? '[New 新品]' : '[Sample 样品]') : `[${m[1]}]`;
-  const rest = product.slice(m[0].length);
+  const tag = !m ? '' : zh ? (m[1] === 'New' ? '[New 新品]' : '[Sample 样品]') : `[${m[1]}]`;
+  const rest = m ? product.slice(m[0].length) : product;
   const i = rest.indexOf(' · ');
   return i < 0 ? { title: tag + rest, note: '' } : { title: tag + rest.slice(0, i), note: rest.slice(i + 3) };
 };
@@ -276,7 +275,8 @@ interface StagesProps {
 
 export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, onRemoveFile, order, onReorder, factoryNames, onUpdate, onRemove, onZoom, brand, lineNote, bilingual, canPlan = true }: StagesProps) {
   // Which card has its "start" / "ship" form open, and the form's values.
-  const [form, setForm] = useState<{ id: string; kind: 'start' | 'ship' | 'qty' } | null>(null);
+  const [form, setForm] = useState<{ id: string; kind: 'start' | 'ship' | 'qty' | 'title' } | null>(null);
+  const [titleDraft, setTitleDraft] = useState({ title: '', note: '' });
   const [newQty, setNewQty] = useState<Record<string, number>>({});
   const [doneNow, setDoneNow] = useState<Record<string, boolean>>({});
   const [date, setDate] = useState('');
@@ -584,6 +584,36 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
                     {!open && (stage === 'ordered' || stage === 'production') && (mode === 'factory' || canPlan) && (
                       <button type="button" onClick={() => { setForm({ id: run.id, kind: 'qty' }); setNewQty({}); setDoneNow({}); }}
                         className="mt-2 text-xs font-semibold text-violet-700 hover:text-violet-900 underline">{t('Change quantities or mark a size already shipped', '修改数量或标记已发货')}</button>
+                    )}
+
+                    {open === 'title' && (
+                      <form onSubmit={e => {
+                          e.preventDefault();
+                          const title = titleDraft.title.trim(); const note = titleDraft.note.trim();
+                          if (!title) return;
+                          const next = note ? `${title} · ${note}` : title;
+                          if (next !== run.product) onUpdate(ids, { product: next });
+                          setForm(null);
+                        }}
+                        className="mt-2.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 flex flex-col gap-2">
+                        <label className="text-xs font-semibold text-gray-700">Title
+                          <input type="text" value={titleDraft.title} maxLength={200} onChange={e => setTitleDraft(d => ({ ...d, title: e.target.value }))}
+                            className="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-2 text-sm font-normal text-gray-900" />
+                        </label>
+                        <label className="text-xs font-semibold text-gray-700">Note (optional, shown under the title)
+                          <textarea value={titleDraft.note} maxLength={280} rows={2} onChange={e => setTitleDraft(d => ({ ...d, note: e.target.value }))}
+                            className="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-2 text-sm font-normal text-gray-900" />
+                        </label>
+                        <div className="flex gap-2">
+                          <button type="submit" disabled={!titleDraft.title.trim()} className="text-sm font-semibold px-3 py-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50">Save</button>
+                          <button type="button" onClick={() => setForm(null)} className="text-sm font-semibold px-3 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50">Cancel</button>
+                        </div>
+                      </form>
+                    )}
+
+                    {!open && mode === 'team' && canPlan && (
+                      <button type="button" onClick={() => { const s = splitNote(run.product); setTitleDraft({ title: s.title, note: s.note }); setForm({ id: run.id, kind: 'title' }); }}
+                        className="mt-2 mr-3 text-xs font-semibold text-violet-700 hover:text-violet-900 underline">Edit title or note</button>
                     )}
 
                     {!open && (

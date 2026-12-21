@@ -367,6 +367,8 @@ export interface ReorderPatch {
   estCompletion?: string; shipping?: string; approvedBy?: string; po?: string; shipMethod?: string; shipCost?: string;
   /** Per-line quantities (line id → qty), for approving a run with adjusted amounts. */
   qtys?: Record<string, number>;
+  /** Rename the product on every line given (fixing a title). */
+  product?: string;
 }
 
 /** Apply one patch to several PO lines (a whole production run) in one write. */
@@ -380,6 +382,7 @@ export async function updateReorders(ids: string[], patch: ReorderPatch): Promis
   rows.forEach((raw, idx) => {
     if (!want.has((raw[0] || '').trim())) return;
     const row = padRow(raw);
+    if (patch.product) row[1] = patch.product;
     if (patch.qty !== undefined) row[3] = String(patch.qty);
     if (patch.status) row[6] = patch.status;
     if (patch.receivedDate !== undefined) row[7] = patch.receivedDate;

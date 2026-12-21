@@ -483,6 +483,14 @@ export default function ProductionContent({ factory = false }: { factory?: boole
       });
       if (!res.ok) throw new Error();
       if (shipQtys || qtys || doneIds) loadReorders();
+      if (patch.product) {
+        // Photos, the factory's name and the queue position follow the new title.
+        const from = clean(before.find(r => ids.includes(r.id))?.product || ''); const to = clean(patch.product);
+        if (from && to && from !== to) {
+          setFactoryNames(prev => prev[from] && !prev[to] ? { ...prev, [to]: prev[from] } : prev);
+          await postCustom({ renameKey: { from, to } });
+        }
+      }
     } catch { setReorders(before); setError('That change did not save. Try again.'); }
   }
 
