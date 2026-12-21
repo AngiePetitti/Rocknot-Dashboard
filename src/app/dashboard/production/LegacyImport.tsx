@@ -47,7 +47,7 @@ export default function LegacyImport({ inv, onDone, skipProduction, again, doneI
     const qty = e.qty !== undefined ? Math.max(0, Math.round(Number(e.qty) || 0)) : defQty;
     const on = e.on ?? !again;
     // What gets written: the Shopify name when matched, otherwise the sheet's own name.
-    const [prod, variant] = known ? target.split(' | ') : [l.isNew ? `[New 新品] ${l.family}` : l.family, l.option];
+    const [prod, variant] = known ? target.split(' | ') : [l.isNew ? `[New] ${l.family}` : l.family, l.option];
     const needsCheck = on && (qty <= 0 || (!l.isNew && !known) || !!l.note);
     return { i, l, sheetName, target, known, qty, on, stage: (e.stage ?? l.stage) as RowStage, product: prod, variant: variant || '', needsCheck };
   }).filter(r => !gone.includes(r.i) && !(doneIdx || []).includes(r.i) && !boardKeys.has(lineKey(r.product, r.variant)) && !boardKeys.has(lineKey(r.l.family, r.l.option))).filter(r => !(skipProduction && r.l.stage !== 'ordered' && r.l.qty > 0)); // already moved into In production; box orders stay here until the box size is known
