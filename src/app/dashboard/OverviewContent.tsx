@@ -919,6 +919,9 @@ export default function OverviewContent() {
                 <Badge value={paidMer} goal={MER_GOAL} floor={MER_FLOOR} label={goalsNow.merLabel} />
               </div>
               <p className="text-sm text-gray-500 mt-2 tabular-nums">{salesLabel} {formatCurrency(netS)} ÷ ad spend {formatCurrency(adS)}{mgmtFee > 0 ? ` + management fee ${formatCurrency(mgmtFee)}` : ''}</p>
+              {mgmtFee > 0 && adS > 0 && (
+                <p className="text-[11px] text-gray-500 mt-0.5 tabular-nums">Ad spend only: <span className="font-semibold text-gray-700">{formatROAS(netS / adS)}</span> · the media-only MER the targets were set on</p>
+              )}
               {correctedMer !== null && paidMer > 0 && (
                 <p className="text-[11px] font-semibold text-amber-600 mt-1">⚠ Provisional — {lagNote ? `${lagNote}. ` : ''}About {formatCurrency(missingSpend)} of ad spend is still syncing; with it, MER is likely closer to {correctedMer.toFixed(2)}x.</p>
               )}
@@ -1054,7 +1057,7 @@ export default function OverviewContent() {
           <MetricCard
             title="Blended MER"
             value={formatROAS(paidMer)}
-            subtitle={mgmtFee > 0 ? 'Across all platforms, management fee included' : 'Across all platforms'}
+            subtitle={mgmtFee > 0 ? `Across all platforms, management fee included · ${formatROAS(metrics.mer)} on ad spend only` : 'Across all platforms'}
             accentColor={paidMer >= MER_GOAL ? '#86efac' : '#fca5a5'}
             valueColor={merColor}
             comparison={compareOn && priorPeriod && priorPaidMer != null ? { current: paidMer, prior: priorPaidMer, label: deltaLabel } : undefined}
