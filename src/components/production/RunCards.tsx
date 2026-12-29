@@ -44,6 +44,13 @@ export const splitNote = (product: string, zh = false): { title: string; note: s
   const i = rest.indexOf(' · ');
   return i < 0 ? { title: tag + rest, note: '' } : { title: tag + rest.slice(0, i), note: rest.slice(i + 3) };
 };
+/** True when every word of the query appears somewhere in the given fields — so "petite crown rose" finds "PETITE CROWN STRAP - Rose". */
+export const wordMatch = (query: string, ...fields: string[]) => {
+  const words = query.toLowerCase().split(/[^a-z0-9"']+/).map(w => w.replace(/[^a-z0-9]/g, '')).filter(Boolean);
+  if (!words.length) return false;
+  const hay = fields.join(' ').toLowerCase();
+  return words.every(w => hay.includes(w));
+};
 export const todayPst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 export const plusDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); };
 export const shortDate = (iso?: string) => iso ? new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';

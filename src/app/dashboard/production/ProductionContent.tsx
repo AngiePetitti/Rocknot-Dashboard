@@ -8,7 +8,7 @@ import LegacyImport from './LegacyImport';
 import PackingImport from './PackingImport';
 import ArrivalCheck from './ArrivalCheck';
 import { LEGACY_ORDERS, matchLegacy } from '@/src/lib/legacyOrders';
-import { RunStages, Photo, Lightbox, toRuns, clean, splitNote, todayPst, plusDays, shortDate, zhDate, Line, RunPatch, RefFile, RefFiles, SHIP_METHODS } from '@/src/components/production/RunCards';
+import { RunStages, Photo, Lightbox, toRuns, clean, splitNote, wordMatch, todayPst, plusDays, shortDate, zhDate, Line, RunPatch, RefFile, RefFiles, SHIP_METHODS } from '@/src/components/production/RunCards';
 
 // ── Production Board ─────────────────────────────────────────────────────
 // The reorder workflow the team used to run from a Google Sheet, in four steps:
@@ -362,7 +362,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     const q = clean(search);
     return groups.filter(g => {
       if (category !== 'all' && g.category !== category) return false;
-      if (q) return clean(g.product).includes(q) || clean(factoryNames[g.key] || '').includes(q);
+      if (q) return wordMatch(search, g.product, factoryNames[g.key] || '');
       if (g.extraOnly) return false;
       if (view === 'later') return isParked(g);
       if (isParked(g)) return false;
@@ -678,7 +678,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
     const q = clean(boardSearch);
     if (q.length < 2) return [];
     return reorders
-      .filter(r => clean(r.product).includes(q) || clean(r.variant).includes(q) || clean(r.po || '').includes(q) || clean(factoryNames[clean(r.product)] || '').includes(q))
+      .filter(r => wordMatch(boardSearch, r.product, r.variant, r.po || '', factoryNames[clean(r.product)] || ''))
       .sort((a, b) => (b.receivedDate || b.stageDate || b.orderedDate || '').localeCompare(a.receivedDate || a.stageDate || a.orderedDate || ''))
       .slice(0, 50);
   }, [reorders, boardSearch, factoryNames]);
