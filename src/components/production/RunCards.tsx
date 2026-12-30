@@ -634,7 +634,21 @@ export function RunStages({ runs, show, mode, imageFor, filesFor, onAddFiles, on
                             className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Finished — mark shipped', '已完成，标记发货')}</button>
                         )}
                         {stage === 'shipped' && mode === 'team' && (
-                          <button type="button" onClick={() => onUpdate(ids, { stage: 'received' })}
+                          <button type="button" onClick={async () => {
+                            // Shipped short of what was ordered? Offer to put the
+                            // shortfall back in the factory queue as its own line,
+                            // so the owed units are never lost when this closes.
+                            const short = run.lines
+                              .filter(l => (l.origQty || 0) > l.qty)
+                              .map(l => ({ product: run.product, variant: l.variant, qty: (l.origQty as number) - l.qty }));
+                            if (short.length > 0) {
+                              const what = short.map(s => `${s.qty}${s.variant ? ` × ${s.variant}` : ''}`).join(', ');
+                              if (window.confirm(`This shipment was short of the original order: ${what} still owed by the factory.\n\nPut the missing units back into the factory queue as a new order?\n\nOK = receive AND reorder the shortfall · Cancel = just receive`)) {
+                                await fetch('/api/reorders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines: short }) }).catch(() => {});
+                              }
+                            }
+                            onUpdate(ids, { stage: 'received' });
+                          }}
                             className="flex-1 text-sm font-bold px-3 py-2.5 rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t('Received', '已收货')}</button>
                         )}
                         {stage === 'shipped' && (

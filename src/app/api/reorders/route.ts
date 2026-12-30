@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions, authConfigured } from '@/src/lib/auth';
 import { boardAccess } from '@/src/lib/boardAccess';
-import { shipReorders, getReorders, addReorder, addReorders, updateReorder, updateReorders, deleteReorder, deleteReordersByIds, isChatStoreConfigured, REORDER_STAGES, ReorderStage, ReorderPatch } from '@/src/lib/chatStore';
+import { shipReorders, getReorders, addReorder, addReorders, updateReorder, updateReorders, deleteReorder, deleteReordersByIds, isChatStoreConfigured, getKV, setKV, REORDER_STAGES, ReorderStage, ReorderPatch } from '@/src/lib/chatStore';
+import { getClient } from '@/src/lib/client';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,6 +21,19 @@ export async function GET() {
     if (dup.length) {
       await deleteReordersByIds(dup);
       reorders = reorders.filter(r => r.po !== DUPLICATE_RUN);
+    }
+    // One-time seed (Dec 29 2026, per Angie): the SPIRAL Champagne Bubbles 50"
+    // run shipped 40 of the 75 ordered, and the owed 35 were never tracked.
+    // Put them back in the factory queue once.
+    if (getClient().id === 'rocknot' && !(await getKV('seed_spiral_cb50_short').catch(() => 'skip'))) {
+      await setKV('seed_spiral_cb50_short', new Date().toISOString());
+      const added = await addReorders([{
+        product: 'SPIRAL Strap -  Phone / Purse - Champagne Bubbles', variant: '50" CROSSBODY', qty: 35,
+        orderedDate: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }),
+        orderedBy: 'shortfall', approvedBy: 'shortfall', po: 'run_mx8fo8j9_short',
+        stageDate: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }),
+      }]);
+      reorders = [...reorders, ...added];
     }
     return NextResponse.json({ configured: true, reorders });
   } catch (err) {
