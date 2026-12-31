@@ -7,6 +7,7 @@ import { useClient } from '@/src/components/ClientProvider';
 import LegacyImport from './LegacyImport';
 import PackingImport from './PackingImport';
 import ArrivalCheck from './ArrivalCheck';
+import ListCheck from './ListCheck';
 import { LEGACY_ORDERS, matchLegacy } from '@/src/lib/legacyOrders';
 import { RunStages, Photo, Lightbox, toRuns, clean, splitNote, wordMatch, todayPst, plusDays, shortDate, zhDate, Line, RunPatch, RefFile, RefFiles, SHIP_METHODS } from '@/src/components/production/RunCards';
 
@@ -1037,6 +1038,7 @@ export default function ProductionContent({ factory = false }: { factory?: boole
       <section aria-label="Products that need ordering">
         {viewOnlyNote}
         <h2 className="sr-only">Needs ordering</h2>
+        {canPlan === true && !factory && <ListCheck rows={groups.flatMap(g => g.rows)} orders={openReorders} today={todayPst()} onPlaced={loadReorders} />}
         {/* One toolbar: which list (the only coloured part), then filters and settings in quiet grey. */}
         <div className="bg-white border border-gray-200 rounded-2xl mb-4">
           <div className="flex flex-wrap items-center gap-x-1 gap-y-2 px-2 pt-1 border-b border-gray-100">
